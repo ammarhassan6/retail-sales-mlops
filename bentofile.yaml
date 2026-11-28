@@ -1,0 +1,20 @@
+# ------------------------------------------------------------------
+# BentoML build file (spec 12.2): `bentoml build` reads this and creates a
+# versioned "Bento" = our code + the model version + the Python dependencies.
+#   bentoml build                                         -> retail_sales_forecaster:<version>
+#   bentoml containerize retail_sales_forecaster:latest   -> Docker image
+# ------------------------------------------------------------------
+service: "src.serving.bentoml_service:RetailSalesForecaster"
+description: "Daily sales forecast + reorder recommendation (BentoML serving path)"
+labels:
+  project: retail-sales-forecasting
+  serving_path: bentoml
+include:                      # only code + configs; the model comes from the BentoML model store
+  - "src/**/*.py"
+  - "configs/*.yaml"
+exclude:
+  - "**/__pycache__"
+python:
+  requirements_txt: "./requirements-api.txt"   # same pinned libraries as the Flask image
+docker:
+  python_version: "3.12"
