@@ -59,33 +59,39 @@ def register_candidate(cfg: dict, run_id: str) -> str:
     return version
 
 
+def evaluate_on_test(model, test: pd.DataFrame, run_id: str, plot_path) -> dict:
+    """Test metrics + baseline + quality gate, logged to the SAME MLflow run that trained the model.
+    Used by main() (DVC pipeline) AND by the Kubeflow evaluate step."""
+    cfg = load_config()
+    preds = model.predict(test[FEATURE_COLUMNS]).clip(min=0)
+    model_metrics = regression_metrics(test[TARGET], preds)
+    baseline_metrics = regression_metrics(test[TARGET], test["sales_mean_7d"])
+    passed, reasons = check_quality_gate(model_metrics, baseline_metrics, cfg["quality_gate"])
+    plot_predictions(test, preds, plot_path)
+
+    setup_mlflow(cfg)
+    with mlflow.start_run(run_id=run_id):
+        mlflow.log_metrics({f"test_{k}": v for k, v in model_metrics.items()})
+        mlflow.log_metrics({f"baseline_test_{k}": v for k, v in baseline_metrics.items()})
+        mlflow.set_tag("quality_gate", "passed" if passed else "failed")
+        mlflow.log_artifact(str(plot_path))
+
+    return {"test": model_metrics, "baseline_test": baseline_metrics,
+            "quality_gate_passed": passed, "failure_reasons": reasons}
+
+
 def main() -> None:
     cfg = load_config()
     model = joblib.load(project_path(cfg["model"]["model_path"]))
     metadata = json.loads(project_path(cfg["model"]["metadata_path"]).read_text())
     test = pd.read_parquet(project_path(cfg["data"]["processed_dir"]) / "test.parquet")
 
-    preds = model.predict(test[FEATURE_COLUMNS]).clip(min=0)
-    model_metrics = regression_metrics(test[TARGET], preds)
-    baseline_metrics = regression_metrics(test[TARGET], test["sales_mean_7d"])
-
-    passed, reasons = check_quality_gate(model_metrics, baseline_metrics, cfg["quality_gate"])
-
     plot_path = project_path(cfg["reports"]["plot_file"])
     plot_path.parent.mkdir(parents=True, exist_ok=True)
-    plot_predictions(test, preds, plot_path)
-
-    result = {"model_type": metadata["model_type"], "test": model_metrics,
-              "baseline_test": baseline_metrics, "quality_gate_passed": passed,
-              "failure_reasons": reasons}
-
-    # Attach test results to the SAME MLflow run that trained the model
-    setup_mlflow(cfg)
-    with mlflow.start_run(run_id=metadata["mlflow_run_id"]):
-        mlflow.log_metrics({f"test_{k}": v for k, v in model_metrics.items()})
-        mlflow.log_metrics({f"baseline_test_{k}": v for k, v in baseline_metrics.items()})
-        mlflow.set_tag("quality_gate", "passed" if passed else "failed")
-        mlflow.log_artifact(str(plot_path))
+    result = {"model_type": metadata["model_type"],
+              **evaluate_on_test(model, test, metadata["mlflow_run_id"], plot_path)}
+    model_metrics, baseline_metrics = result["test"], result["baseline_test"]
+    passed, reasons = result["quality_gate_passed"], result["failure_reasons"]
 
     if passed and cfg["mlflow"]["register_model"]:
         result["registered_version"] = register_candidate(cfg, metadata["mlflow_run_id"])
