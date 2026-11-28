@@ -12,6 +12,7 @@ candidate is promoted.
 
 Run:  python -m src.models.promote              # compare candidate vs production, promote if better
       python -m src.models.promote --rollback   # production -> previous version
+      python -m src.models.promote --rollback --to-version 6   # -> a specific approved version
 """
 
 import argparse
@@ -56,18 +57,21 @@ def promote(client, name: str, new_version: str, old_version: str | None) -> Non
     client.delete_registered_model_alias(name, "candidate")  # it is production now
 
 
-def rollback(client, name: str) -> tuple[str, str]:
-    previous, current = version_for(client, name, "previous"), version_for(client, name, "production")
-    if previous is None:
+def rollback(client, name: str, to_version: str | None = None) -> tuple[str, str]:
+    """production -> 'previous' version, or -> a specific known-good version (to_version)."""
+    current = version_for(client, name, "production")
+    target = to_version or version_for(client, name, "previous")
+    if target is None:
         raise RuntimeError("No 'previous' version to roll back to")
-    client.set_registered_model_alias(name, "production", previous)
+    client.set_registered_model_alias(name, "production", target)
     client.set_registered_model_alias(name, "previous", current)
-    return current, previous
+    return current, target
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rollback", action="store_true")
+    parser.add_argument("--to-version", default=None, help="with --rollback: a specific approved version")
     args = parser.parse_args()
 
     cfg = load_config()
@@ -76,7 +80,7 @@ def main() -> None:
     name = cfg["mlflow"]["registered_model_name"]
 
     if args.rollback:
-        old, new = rollback(client, name)
+        old, new = rollback(client, name, args.to_version)
         logger.info("ROLLBACK: production moved from version %s back to version %s", old, new)
         return
 

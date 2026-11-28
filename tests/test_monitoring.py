@@ -108,6 +108,13 @@ def test_promote_then_rollback():
     assert registry.aliases["previous"] == "4"
 
 
+def test_rollback_to_a_specific_version():
+    registry = FakeRegistry({"production": "8", "previous": "7"})
+    rollback(registry, "m", to_version="6")
+    assert registry.aliases["production"] == "6"
+    assert registry.aliases["previous"] == "8"
+
+
 def test_rollback_without_previous_fails():
     with pytest.raises(RuntimeError):
         rollback(FakeRegistry({"production": "1"}), "m")
