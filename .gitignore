@@ -23,6 +23,7 @@ monitoring/grafana.env
 # ignored, so it never saw train.csv.dvc and `dvc pull` skipped the dataset.
 /data/raw/*.csv
 /data/interim
+/data/new
 /data/processed
 /models/model.joblib
 
