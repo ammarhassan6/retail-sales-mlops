@@ -1,0 +1,16 @@
+# ------------------------------------------------------------------
+# Settings for the BentoML serving path (src/serving/, bentofile.yaml).
+# The Flask API stays the main API; BentoML is the second serving option (spec 12.2).
+# ------------------------------------------------------------------
+
+# Name of the model in BentoML's model store (~/bentoml/models/<name>/<version>)
+bentoml_model_name: retail-sales-forecaster
+
+# Where src/serving/model_loader.py takes the model from:
+#   local  = models/model.joblib from the DVC pipeline (`dvc pull`) - no credentials needed
+#   mlflow = the MLflow Model Registry on DagsHub (needs MLFLOW_* values in .env)
+source: local
+
+# Which registry version counts as "approved" when source = mlflow.
+# evaluate.py gives the alias "candidate" to models that pass the quality gate.
+approved_alias: candidate

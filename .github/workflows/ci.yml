@@ -150,3 +150,58 @@ jobs:
             --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             --ignorefile /.trivyignore \
             retail-sales-api:ci
+
+  bentoml:
+    name: BentoML build + smoke test
+    needs: [lint, test, security]   # same gate as the Flask image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BENTOML_DO_NOT_TRACK: "True"  # no anonymous usage statistics
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install serving libraries + BentoML + DVC
+        run: pip install -r requirements-api.txt bentoml==1.4.40 "dvc[s3]==3.59.2" pathspec==0.12.1
+
+      - name: Download model artifacts from DagsHub
+        env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          if [ -z "$DAGSHUB_TOKEN" ]; then
+            echo "::error::GitHub Secret DAGSHUB_TOKEN is not set (Settings -> Secrets and variables -> Actions)"
+            exit 1
+          fi
+          dvc remote modify origin --local access_key_id "$DAGSHUB_TOKEN"
+          dvc remote modify origin --local secret_access_key "$DAGSHUB_TOKEN"
+          dvc pull models/model.joblib data/processed/latest_store_item_stats.parquet
+
+      - name: Save the model to the BentoML model store (versioned)
+        run: python -m src.serving.model_loader
+
+      - name: Build the Bento and its Docker image
+        run: |
+          bentoml build
+          bentoml containerize retail_sales_forecaster:latest -t retail-sales-bento:ci
+
+      - name: Smoke test - start the container, call /readyz, /model-info and /predict
+        run: |
+          docker run -d -p 3000:3000 --name bento retail-sales-bento:ci
+          for i in $(seq 1 45); do
+            curl -sf http://localhost:3000/readyz && break
+            sleep 2
+          done
+          curl -sf http://localhost:3000/readyz
+          curl -sf -X POST http://localhost:3000/model-info -H "Content-Type: application/json" -d '{}'
+          curl -sf -X POST http://localhost:3000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"store": 1, "item": 1, "start_date": "2018-01-01", "horizon_days": 7, "current_stock": 120}'
+
+      - name: Container logs (only shown when a step failed)
+        if: failure()
+        run: docker logs bento || echo "No container logs - the container was not started"
