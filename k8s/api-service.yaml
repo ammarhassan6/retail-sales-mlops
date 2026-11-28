@@ -1,0 +1,26 @@
+# ------------------------------------------------------------------
+# Kubernetes Service for the Flask API (spec 3.10).
+#
+# A Service gives the pods ONE stable address and load-balances requests
+# across all READY pods with the label app=retail-api. Pods come and go
+# (new IPs every time); the Service address stays the same.
+#
+# NodePort = reachable from outside the cluster on port 30080 of the node.
+# On minikube (Windows, Docker driver) open it with:
+#   minikube -p api service retail-api --url
+# ------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: retail-api
+  labels:
+    app: retail-api
+spec:
+  type: NodePort
+  selector:
+    app: retail-api           # send traffic to the pods of our Deployment
+  ports:
+    - name: http
+      port: 80                # Service port inside the cluster (http://retail-api)
+      targetPort: 8000        # container port (gunicorn)
+      nodePort: 30080         # port on the node, for access from the laptop

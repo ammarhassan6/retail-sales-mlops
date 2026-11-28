@@ -1,0 +1,52 @@
+# ------------------------------------------------------------------
+# Alert rules (spec 3.12: "at least one alert or threshold").
+# An alert is PENDING when the condition becomes true and FIRING when it
+# stays true for the "for:" duration (avoids alerts for one-second blips).
+# Visible in Prometheus (http://localhost:9090/alerts) and in Grafana
+# (Alerting -> Alert rules, "Data source-managed").
+# ------------------------------------------------------------------
+groups:
+  - name: retail-api
+    rules:
+      - alert: RetailApiDown
+        # up = 1 when Prometheus could download /metrics, 0 when it could not
+        expr: up{job="retail-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Retail API is down"
+          description: "Prometheus cannot reach the API for 30 s. Check: docker compose ps / kubectl get pods, then the container logs."
+
+      - alert: RetailApiHighErrorRate
+        # share of requests answered with 4xx or 5xx over the last minute
+        expr: |
+          sum(rate(api_requests_total{status=~"4..|5.."}[1m]))
+            / sum(rate(api_requests_total[1m])) > 0.2
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20% of API requests fail"
+          description: "Many 400s = bad client input or a changed data format (data quality); 500s = a bug. Check the Grafana error panel and the API logs."
+
+      - alert: RetailApiHighLatency
+        # 95% of /predict requests should finish within 0.5 s
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(api_request_latency_seconds_bucket{endpoint="/predict"}[5m]))) > 0.5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 /predict latency above 0.5 s"
+          description: "Check CPU/memory of the API containers; scale out (more replicas) if the load is high."
+
+      - alert: RetailApiModelNotLoaded
+        expr: api_model_loaded == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "API is running but the model is not loaded"
+          description: "Model artifacts are missing in the container. Re-run dvc pull / rebuild the image."

@@ -1,0 +1,10 @@
+# Grafana "provisioning": connect Grafana to Prometheus automatically at start-up,
+# so nobody has to click it together by hand (reproducible, in Git).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy              # Grafana's server talks to Prometheus, not the browser
+    url: http://prometheus:9090
+    isDefault: true

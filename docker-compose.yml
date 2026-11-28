@@ -40,14 +40,41 @@ services:
       - mlflow-data:/mlflow                  # runs survive `docker compose down`
     restart: unless-stopped
 
-  # ---- Monitoring (Phase 10, added later) ----
-  # prometheus:
-  #   image: prom/prometheus
-  #   ports: ["9090:9090"]
-  # grafana:
-  #   image: grafana/grafana
-  #   ports: ["3000:3000"]
-  #   env_file: .env                         # admin password comes from .env, never from this file
+  # ---- Monitoring (spec 3.12) ----
+  prometheus:
+    # Downloads http://api:8000/metrics every 5 s, stores it, checks the alert rules
+    image: prom/prometheus:v2.55.1
+    container_name: retail-prometheus
+    ports:
+      - "9090:9090"                          # UI: http://localhost:9090
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro   # prometheus.yml + alert_rules.yml (read-only)
+      - prometheus-data:/prometheus                  # stored metrics survive restarts
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  grafana:
+    # Dashboards + alert view on top of Prometheus. Data source and dashboard
+    # are loaded automatically from monitoring/grafana (no manual clicking).
+    image: grafana/grafana:11.4.0
+    container_name: retail-grafana
+    ports:
+      - "3000:3000"                          # UI: http://localhost:3000
+    env_file:
+      - path: monitoring/grafana.env         # admin password - git-ignored, see grafana.env.example
+        required: false                      # missing -> Grafana default admin/admin, asks to change it
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"        # nobody can create their own account
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
 
 volumes:
   mlflow-data:
+  prometheus-data:
+  grafana-data:

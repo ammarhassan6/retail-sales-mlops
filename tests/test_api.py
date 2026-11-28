@@ -7,6 +7,7 @@ Flask's test_client() sends requests without starting a real web server.
 
 import pandas as pd
 import pytest
+from prometheus_client import REGISTRY
 
 from src.api.app import create_app, get_history_features
 from src.data.sample_data import generate_sample_sales
@@ -205,3 +206,47 @@ def test_internal_error_hides_details(artifacts):
     assert response.get_json() == {"error": "internal server error"}
     assert "Traceback" not in response.get_data(as_text=True)
     assert "secret internal detail" not in response.get_data(as_text=True)
+
+
+# ---------------- Prometheus metrics (/metrics) ----------------
+
+def metric_value(name: str, labels: dict) -> float:
+    """Current value of one Prometheus metric (0 if it was never recorded)."""
+    return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def test_metrics_endpoint_lists_our_metrics(client):
+    client.get("/health")
+    response = client.get("/metrics")
+    text = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "api_requests_total" in text
+    assert "api_request_latency_seconds" in text
+    assert "api_model_loaded 1.0" in text
+
+
+def test_prediction_is_counted_with_model_version(client):
+    before = metric_value("api_predictions_total", {"model_version": "7"})
+    client.post("/predict", json=valid_body())
+    after = metric_value("api_predictions_total", {"model_version": "7"})
+    assert after == before + 1
+
+
+def test_invalid_request_is_counted_as_400(client):
+    labels_400 = {"method": "POST", "endpoint": "/predict", "status": "400"}
+    before_400 = metric_value("api_requests_total", labels_400)
+    before_invalid = metric_value("api_invalid_requests_total", {"endpoint": "/predict"})
+
+    client.post("/predict", json=valid_body(store=99))   # unknown store -> 400
+
+    assert metric_value("api_requests_total", labels_400) == before_400 + 1
+    assert metric_value("api_invalid_requests_total", {"endpoint": "/predict"}) == before_invalid + 1
+
+
+def test_unknown_urls_share_one_label(client):
+    # Random URLs must not create new metric labels (would blow up Prometheus memory)
+    labels = {"method": "GET", "endpoint": "unmatched", "status": "404"}
+    before = metric_value("api_requests_total", labels)
+    client.get("/random-1")
+    client.get("/random-2")
+    assert metric_value("api_requests_total", labels) == before + 2
