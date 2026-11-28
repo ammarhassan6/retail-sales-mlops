@@ -11,17 +11,22 @@ What is saved together (one versioned unit):
   * metadata: MLflow registry version, git commit, data version, ...
 
 Where the model comes from (configs/bento_config.yaml -> source):
-  local  - models/model.joblib from the DVC pipeline; its registry version is the
-           "registered_version" written by src/models/evaluate.py to reports/metrics.json
   mlflow - the MLflow Model Registry: the version that has the approved alias
-           (e.g. "candidate"). Needs the MLFLOW_* values in .env.
+           ("production", set by src/models/promote.py). Needs the MLFLOW_* values in .env.
+  local  - models/model.joblib from the DVC pipeline; its registry version is the
+           "registered_version" written by src/models/evaluate.py to reports/metrics.json.
+           Used by CI to test the packaging without credentials.
+
+Rollback: `python -m src.models.promote --rollback --to-version N` moves the "production"
+alias -> run this loader again -> `bentoml build` -> the Bento now serves version N.
 
 Run:  python -m src.serving.model_loader                 (source from the config)
-      python -m src.serving.model_loader --source mlflow
+      python -m src.serving.model_loader --source local
 """
 
 import argparse
 import json
+import os
 import sys
 
 import bentoml
@@ -60,10 +65,20 @@ def load_from_mlflow(pipeline_cfg: dict, alias: str) -> tuple:
         "model_version": str(version.version),
         "mlflow_alias": alias,
         "mlflow_run_id": version.run_id,
+        "model_type": run.data.tags.get("model_type"),
         "git_commit": run.data.tags.get("git_commit"),
         "data_version_md5": run.data.tags.get("data_version_md5"),
     }
     return model, metadata
+
+
+def mlflow_is_configured() -> bool:
+    """True when .env (or the shell) points MLflow at the DagsHub registry."""
+    # Imported here: python-dotenv is a training/dev library, not part of the serving image
+    from dotenv import load_dotenv
+
+    load_dotenv(project_path(".env"))
+    return bool(os.getenv("MLFLOW_TRACKING_URI"))
 
 
 def save_bento_model(model, stats: pd.DataFrame, metadata: dict, source: str) -> bentoml.Model:
@@ -102,6 +117,11 @@ def main() -> None:
         logger.error("Missing %s - run `dvc pull` first", stats_path)
         sys.exit(1)
     stats = pd.read_parquet(stats_path)
+
+    if args.source == "mlflow" and not mlflow_is_configured():
+        logger.error("MLflow registry not configured: copy .env.example to .env and fill in your "
+                     "DagsHub username + token (or use --source local)")
+        sys.exit(1)
 
     try:
         if args.source == "mlflow":
