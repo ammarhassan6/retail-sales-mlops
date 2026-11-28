@@ -3,8 +3,12 @@
 DAG `retail_sales_pipeline` ([dags/ml_orchestrator_dag.py](dags/ml_orchestrator_dag.py)):
 
 ```
-fetch_raw_data → ingest → validate → preprocess → feature_store → train → evaluate → report
+fetch_raw_data → ingest → validate → choose_orchestrator ─┬─ "kubeflow" (default) → trigger_kubeflow
+                                                          └─ "local" → preprocess → feature_store → train → evaluate → report
 ```
+`trigger_kubeflow` submits the Kubeflow pipeline ([../kubeflow/README.md](../kubeflow/README.md)) for the
+current git commit and waits for it; the `local` branch runs the same ML steps inside Airflow (when the
+cluster is off). Trigger with config `{"orchestrator": "kubeflow" | "local", "force": true | false}`.
 
 | Task | What it runs | Retries |
 |---|---|---|

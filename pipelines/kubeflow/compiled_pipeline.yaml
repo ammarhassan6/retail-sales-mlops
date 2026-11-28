@@ -1,0 +1,374 @@
+# PIPELINE DEFINITION
+# Name: retail-sales-training
+# Description: Features -> tuning/training -> evaluation + quality gate -> registration
+# Inputs:
+#    git_rev: str [Default: 'main']
+components:
+  comp-condition-1:
+    dag:
+      tasks:
+        register-model:
+          cachingOptions:
+            enableCache: true
+          componentRef:
+            name: comp-register-model
+          inputs:
+            parameters:
+              run_id:
+                componentInputParameter: pipelinechannel--train-model-run_id
+          taskInfo:
+            name: 'D: register in MLflow'
+    inputDefinitions:
+      parameters:
+        pipelinechannel--evaluate-model-gate_passed:
+          parameterType: STRING
+        pipelinechannel--train-model-run_id:
+          parameterType: STRING
+  comp-evaluate-model:
+    executorLabel: exec-evaluate-model
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        test:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        run_id:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        gate_passed:
+          parameterType: STRING
+        test_smape:
+          parameterType: STRING
+  comp-prepare-data:
+    executorLabel: exec-prepare-data
+    inputDefinitions:
+      parameters:
+        git_rev:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        test:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        train:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        data_version:
+          parameterType: STRING
+  comp-register-model:
+    executorLabel: exec-register-model
+    inputDefinitions:
+      parameters:
+        run_id:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        version:
+          parameterType: STRING
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        train:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        data_version:
+          parameterType: STRING
+        git_rev:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        run_id:
+          parameterType: STRING
+deploymentSpec:
+  executors:
+    exec-evaluate-model:
+      container:
+        args:
+        - --model
+        - '{{$.inputs.artifacts[''model''].path}}'
+        - --test
+        - '{{$.inputs.artifacts[''test''].path}}'
+        - --run-id
+        - '{{$.inputs.parameters[''run_id'']}}'
+        - --gate-passed
+        - '{{$.outputs.parameters[''gate_passed''].output_file}}'
+        - --test-smape
+        - '{{$.outputs.parameters[''test_smape''].output_file}}'
+        command:
+        - python
+        - -m
+        - pipelines.kubeflow.steps.evaluate
+        image: retail-ml:kfp
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 2.0
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 2G
+    exec-prepare-data:
+      container:
+        args:
+        - --git-rev
+        - '{{$.inputs.parameters[''git_rev'']}}'
+        - --train
+        - '{{$.outputs.artifacts[''train''].path}}'
+        - --val
+        - '{{$.outputs.artifacts[''val''].path}}'
+        - --test
+        - '{{$.outputs.artifacts[''test''].path}}'
+        - --data-version
+        - '{{$.outputs.parameters[''data_version''].output_file}}'
+        command:
+        - python
+        - -m
+        - pipelines.kubeflow.steps.prepare_data
+        image: retail-ml:kfp
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 2.0
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 2G
+    exec-register-model:
+      container:
+        args:
+        - --run-id
+        - '{{$.inputs.parameters[''run_id'']}}'
+        - --version
+        - '{{$.outputs.parameters[''version''].output_file}}'
+        command:
+        - python
+        - -m
+        - pipelines.kubeflow.steps.register
+        image: retail-ml:kfp
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 2.0
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 2G
+    exec-train-model:
+      container:
+        args:
+        - --train
+        - '{{$.inputs.artifacts[''train''].path}}'
+        - --val
+        - '{{$.inputs.artifacts[''val''].path}}'
+        - --git-rev
+        - '{{$.inputs.parameters[''git_rev'']}}'
+        - --data-version
+        - '{{$.inputs.parameters[''data_version'']}}'
+        - --model
+        - '{{$.outputs.artifacts[''model''].path}}'
+        - --run-id
+        - '{{$.outputs.parameters[''run_id''].output_file}}'
+        command:
+        - python
+        - -m
+        - pipelines.kubeflow.steps.train
+        image: retail-ml:kfp
+        resources:
+          cpuLimit: 4.0
+          memoryLimit: 4.0
+          resourceCpuLimit: '4'
+          resourceMemoryLimit: 4G
+pipelineInfo:
+  description: Features -> tuning/training -> evaluation + quality gate -> registration
+  name: retail-sales-training
+root:
+  dag:
+    tasks:
+      condition-1:
+        componentRef:
+          name: comp-condition-1
+        dependentTasks:
+        - evaluate-model
+        - train-model
+        inputs:
+          parameters:
+            pipelinechannel--evaluate-model-gate_passed:
+              taskOutputParameter:
+                outputParameterKey: gate_passed
+                producerTask: evaluate-model
+            pipelinechannel--train-model-run_id:
+              taskOutputParameter:
+                outputParameterKey: run_id
+                producerTask: train-model
+        taskInfo:
+          name: quality-gate-passed
+        triggerPolicy:
+          condition: inputs.parameter_values['pipelinechannel--evaluate-model-gate_passed']
+            == 'true'
+      evaluate-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluate-model
+        dependentTasks:
+        - prepare-data
+        - train-model
+        inputs:
+          artifacts:
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model
+            test:
+              taskOutputArtifact:
+                outputArtifactKey: test
+                producerTask: prepare-data
+          parameters:
+            run_id:
+              taskOutputParameter:
+                outputParameterKey: run_id
+                producerTask: train-model
+        taskInfo:
+          name: 'C: evaluate + quality gate'
+      prepare-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-prepare-data
+        inputs:
+          parameters:
+            git_rev:
+              componentInputParameter: git_rev
+        taskInfo:
+          name: 'A: features + split'
+      train-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - prepare-data
+        inputs:
+          artifacts:
+            train:
+              taskOutputArtifact:
+                outputArtifactKey: train
+                producerTask: prepare-data
+            val:
+              taskOutputArtifact:
+                outputArtifactKey: val
+                producerTask: prepare-data
+          parameters:
+            data_version:
+              taskOutputParameter:
+                outputParameterKey: data_version
+                producerTask: prepare-data
+            git_rev:
+              componentInputParameter: git_rev
+        taskInfo:
+          name: 'B: tune + train'
+  inputDefinitions:
+    parameters:
+      git_rev:
+        defaultValue: main
+        isOptional: true
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.2
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-evaluate-model:
+          imagePullPolicy: IfNotPresent
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_URI
+              secretKey: MLFLOW_TRACKING_URI
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            optional: false
+            secretName: dagshub-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: dagshub-credentials
+        exec-prepare-data:
+          imagePullPolicy: IfNotPresent
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_URI
+              secretKey: MLFLOW_TRACKING_URI
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            optional: false
+            secretName: dagshub-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: dagshub-credentials
+        exec-register-model:
+          imagePullPolicy: IfNotPresent
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_URI
+              secretKey: MLFLOW_TRACKING_URI
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            optional: false
+            secretName: dagshub-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: dagshub-credentials
+        exec-train-model:
+          imagePullPolicy: IfNotPresent
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_URI
+              secretKey: MLFLOW_TRACKING_URI
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            optional: false
+            secretName: dagshub-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: dagshub-credentials

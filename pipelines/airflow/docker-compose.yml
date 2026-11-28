@@ -21,6 +21,8 @@ x-airflow-common: &airflow-common
     PROJECT_DIR: /opt/project
     PROJECT_PYTHON_BIN: /opt/airflow/project-venv/bin
     FEAST_USAGE: "False"
+    # Kubeflow Pipelines API, port-forwarded on the host (see pipelines/kubeflow/README.md)
+    KFP_HOST: http://host.docker.internal:8888
     LOKY_MAX_CPU_COUNT: "4"
   volumes:
     - ./dags:/opt/airflow/dags            # our DAG files

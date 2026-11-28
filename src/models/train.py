@@ -29,21 +29,18 @@ from src.utils.versioning import file_md5, git_commit, last_commit_for
 logger = get_logger(__name__)
 
 
-def main() -> None:
+def train_and_select(train: pd.DataFrame, val: pd.DataFrame, versions: dict) -> dict:
+    """Grid search over configs/model_params.yaml, every run logged to MLflow.
+
+    versions = {"git_commit": ..., "data_version_md5": ..., "feature_repo_version": ...}
+    Returns the best run: {"model", "model_type", "params", "val_metrics", "run_id"}.
+    Used by main() (DVC pipeline) AND by the Kubeflow train step -> one training logic.
+    """
     cfg = load_config()
     model_grid = load_config("model_params.yaml")["models"]
     seed = cfg["project"]["random_seed"]
-
-    processed = project_path(cfg["data"]["processed_dir"])
-    train = pd.read_parquet(processed / "train.parquet")
-    val = pd.read_parquet(processed / "val.parquet")
     X_train, y_train = train[FEATURE_COLUMNS], train[TARGET]
     X_val, y_val = val[FEATURE_COLUMNS], val[TARGET]
-
-    # Versions recorded with every run -> any model can be traced back to its code + data
-    data_version = file_md5(project_path(cfg["data"]["raw_path"]))
-    code_version = git_commit()
-    feature_repo_version = last_commit_for("feature_store/feature_repo")  # Feast definitions version
 
     setup_mlflow(cfg)
     best = None
@@ -60,9 +57,7 @@ def main() -> None:
                 preds = model.predict(X_val).clip(min=0)   # sales can't be negative
                 metrics = regression_metrics(y_val, preds)
 
-                mlflow.set_tags({"model_type": model_type, "git_commit": code_version,
-                                 "data_version_md5": data_version,
-                                 "feature_repo_version": feature_repo_version})
+                mlflow.set_tags({"model_type": model_type, **versions})
                 mlflow.log_params({"model_type": model_type, **params,
                                    "n_train_rows": len(train), "features": ",".join(FEATURE_COLUMNS)})
                 mlflow.log_metrics({f"val_{k}": v for k, v in metrics.items()})
@@ -78,6 +73,24 @@ def main() -> None:
     with mlflow.start_run(run_id=best["run_id"]):
         mlflow.sklearn.log_model(best["model"], artifact_path="model")
         mlflow.set_tag("selected_as_best", "true")
+    return best
+
+
+def main() -> None:
+    cfg = load_config()
+    processed = project_path(cfg["data"]["processed_dir"])
+    train = pd.read_parquet(processed / "train.parquet")
+    val = pd.read_parquet(processed / "val.parquet")
+
+    # Versions recorded with every run -> any model can be traced back to its code + data
+    data_version = file_md5(project_path(cfg["data"]["raw_path"]))
+    code_version = git_commit()
+    versions = {
+        "git_commit": code_version,
+        "data_version_md5": data_version,
+        "feature_repo_version": last_commit_for("feature_store/feature_repo"),  # Feast definitions
+    }
+    best = train_and_select(train, val, versions)
 
     model_path = project_path(cfg["model"]["model_path"])
     model_path.parent.mkdir(parents=True, exist_ok=True)
