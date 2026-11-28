@@ -24,6 +24,8 @@ monitoring/grafana.env
 /data/raw/*.csv
 /data/interim
 /data/new
+/reports/monitoring/
+/reports/promotion_decision.json
 /data/processed
 /models/model.joblib
 
