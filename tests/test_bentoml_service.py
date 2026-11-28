@@ -104,6 +104,33 @@ def test_missing_field_returns_400(bento):
     assert bento.post("/predict", json=body).status_code == 400
 
 
+def test_loader_picks_the_approved_alias(tmp_path, monkeypatch, parts):
+    """Registry with 2 versions, alias "production" on version 1 -> the loader must
+    return version 1 (the APPROVED one), not simply the newest version 2."""
+    import mlflow
+
+    from src.serving.model_loader import load_from_mlflow
+
+    monkeypatch.chdir(tmp_path)  # MLflow writes its ./mlruns artifacts here, not into the repo
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
+    mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
+    mlflow.set_experiment("bento-test")
+    for model_type in ["first", "second"]:
+        with mlflow.start_run():
+            mlflow.set_tags({"model_type": model_type, "git_commit": "abc1234"})
+            mlflow.sklearn.log_model(parts["model"], artifact_path="model", registered_model_name="test-model")
+    mlflow.MlflowClient().set_registered_model_alias("test-model", "production", "1")
+
+    cfg = {"mlflow": {"experiment_name": "bento-test", "registered_model_name": "test-model",
+                      "local_tracking_uri": "unused"}}
+    model, metadata = load_from_mlflow(cfg, "production")
+
+    assert metadata["model_version"] == "1"
+    assert metadata["mlflow_alias"] == "production"
+    assert metadata["model_type"] == "first"
+    assert hasattr(model, "predict")   # a real scikit-learn model came back
+
+
 def test_unknown_store_item_returns_400(bento):
     response = bento.post("/predict", json=valid_body(store=99))
     assert response.status_code == 400

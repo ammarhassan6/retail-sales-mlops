@@ -182,7 +182,9 @@ jobs:
           dvc pull models/model.joblib data/processed/latest_store_item_stats.parquet
 
       - name: Save the model to the BentoML model store (versioned)
-        run: python -m src.serving.model_loader
+        # CI tests the PACKAGING with the DVC model (no MLflow login needed here).
+        # Releases use the default source: the "production" alias in the MLflow registry.
+        run: python -m src.serving.model_loader --source local
 
       - name: Build the Bento and its Docker image
         run: |
