@@ -1,0 +1,72 @@
+# ------------------------------------------------------------------
+# Kubernetes Deployment for the Flask API (spec 3.10).
+#
+# A Deployment keeps the requested number of identical pods running:
+# if a pod dies or a node fails, Kubernetes starts a new one (self-healing).
+#
+# Apply:   kubectl apply -f k8s/
+# Scale:   kubectl scale deployment retail-api --replicas=5
+# ------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: retail-api
+  labels:
+    app: retail-api
+spec:
+  replicas: 3                       # 3 copies of the API -> no single point of failure
+  selector:
+    matchLabels:
+      app: retail-api               # the Deployment manages pods with this label
+  strategy:
+    type: RollingUpdate             # new version: replace pods one by one, no downtime
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: retail-api             # the Service sends traffic to pods with this label
+    spec:
+      securityContext:
+        runAsNonRoot: true          # Kubernetes refuses to start the pod as root
+        runAsUser: 1000             # = "appuser" from docker/Dockerfile.api
+      containers:
+        - name: api
+          # Built on the laptop and loaded into minikube (`minikube image load`).
+          # On AWS (EKS) this would be the ECR image, e.g. <account>.dkr.ecr.<region>.amazonaws.com/retail-sales-api:<git-sha>
+          image: retail-sales-api:latest
+          imagePullPolicy: Never    # use the local image, never try to download it
+          ports:
+            - containerPort: 8000
+          env:
+            - name: APP_ENV
+              value: production
+            - name: LOG_LEVEL
+              value: INFO
+          resources:
+            requests:               # what the scheduler reserves per pod (measured: ~290 MiB)
+              cpu: 100m
+              memory: 300Mi
+            limits:                 # hard ceiling - a pod using more memory is killed and restarted
+              cpu: 500m
+              memory: 512Mi
+          # READINESS: "can this pod receive traffic?" /health is 503 until the model
+          # is loaded -> the Service sends no requests to a pod that isn't ready.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 3
+          # LIVENESS: "is this container still alive?" 3 failed checks in a row ->
+          # Kubernetes kills the container and restarts it.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30   # give gunicorn time to start and load the model first
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
