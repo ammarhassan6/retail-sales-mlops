@@ -14,6 +14,7 @@ venv/
 
 # ---------- Secrets ----------
 .env
+monitoring/grafana.env
 *.pem
 *credentials*
 
