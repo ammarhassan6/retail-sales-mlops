@@ -1,0 +1,9 @@
+# Grafana loads every dashboard JSON file from this folder at start-up.
+apiVersion: 1
+providers:
+  - name: retail-sales
+    folder: Retail Sales
+    type: file
+    allowUiUpdates: false        # the JSON file in Git is the source of truth
+    options:
+      path: /etc/grafana/dashboards

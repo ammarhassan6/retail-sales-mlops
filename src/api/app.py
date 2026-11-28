@@ -4,6 +4,7 @@ Endpoints:
   GET  /health      -> is the API up and is the model loaded? (used later by Docker/Kubernetes probes)
   GET  /model-info  -> which model is served: type, registry version, metrics, data + code version
   POST /predict     -> forecast for one store-item for the next N days + reorder recommendation
+  GET  /metrics     -> Prometheus metrics (request count, errors, latency, model version)
 
 The API only READS files made by the ML pipeline (paths come from configs/*.yaml):
   models/model.joblib, models/metadata.json, reports/metrics.json,
@@ -17,12 +18,15 @@ Run:  python -m src.api.app        -> http://127.0.0.1:8000
 
 import json
 import os
+import time
 
 import joblib
 import pandas as pd
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.exceptions import HTTPException
 
+from src.api import metrics
 from src.api.validation import validate_predict_request
 from src.features.preprocessing import FEATURE_COLUMNS, HISTORY_COLUMNS, build_inference_frame
 from src.inventory.optimizer import recommend_order
@@ -181,6 +185,27 @@ def create_app(artifacts: dict | None) -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = api_cfg["max_request_bytes"]
     # Which CODE is serving (inside Docker: GIT_COMMIT build arg) and in which environment
     serving_info = {"api_git_commit": git_commit(), "app_env": os.getenv("APP_ENV", "development")}
+    metrics.MODEL_LOADED.set(1 if artifacts is not None else 0)
+
+    @app.before_request
+    def start_timer():
+        g.start_time = time.perf_counter()
+
+    @app.after_request
+    def record_metrics(response):
+        # Use the route pattern ("/predict"), never the raw URL: random 404 URLs
+        # would otherwise create unlimited metric labels.
+        endpoint = request.url_rule.rule if request.url_rule else "unmatched"
+        if endpoint != "/metrics":
+            metrics.REQUESTS.labels(request.method, endpoint, response.status_code).inc()
+            metrics.LATENCY.labels(endpoint).observe(time.perf_counter() - g.start_time)
+            if response.status_code == 400:
+                metrics.INVALID_REQUESTS.labels(endpoint).inc()
+        return response
+
+    @app.get("/metrics")
+    def prometheus_metrics():
+        return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
 
     @app.get("/health")
     def health():
@@ -219,6 +244,9 @@ def create_app(artifacts: dict | None) -> Flask:
             return error_response(f"unknown store/item combination: {params['store']}/{params['item']}", 400)
 
         result = make_prediction(params, history, artifacts, inventory_cfg["service_level"])
+        metrics.PREDICTIONS.labels(result["model_version"]).inc()
+        for day in result["forecast"]:
+            metrics.PREDICTED_SALES.observe(day["predicted_sales"])
         logger.info("Prediction store=%s item=%s days=%s reorder=%s", params["store"], params["item"],
                     params["horizon_days"], result["inventory"]["should_reorder"])
         return jsonify(result), 200

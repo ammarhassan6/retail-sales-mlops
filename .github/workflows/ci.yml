@@ -131,6 +131,7 @@ jobs:
             sleep 2
           done
           curl -sf http://localhost:8000/health
+          curl -sf http://localhost:8000/metrics | grep "api_model_loaded 1.0"
           curl -sf -X POST http://localhost:8000/predict \
             -H "Content-Type: application/json" \
             -d '{"store": 1, "item": 1, "start_date": "2018-01-01", "horizon_days": 7, "current_stock": 120}'

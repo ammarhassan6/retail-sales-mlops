@@ -16,4 +16,4 @@ services:
       LOG_LEVEL: DEBUG
     volumes:
       - ./src:/app/src:ro                    # read-only: the container cannot change our code
-    command: ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--reload", "src.api.wsgi:app"]
+    command: ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "4", "--reload", "src.api.wsgi:app"]
