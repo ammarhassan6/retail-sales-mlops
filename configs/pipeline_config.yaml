@@ -48,3 +48,23 @@ quality_gate:
 inventory:
   service_level: 0.95      # 95% chance of NOT running out of stock
   default_lead_time_days: 7
+
+monitoring:
+  # A new batch of sales data (in production: the last weeks of real sales with true values)
+  new_batch_path: data/new/sales_batch.csv
+  reports_dir: reports/monitoring
+  # Columns whose distribution we compare: training data (reference) vs new batch (current)
+  drift_columns: [sales, sales_mean_7d, sales_mean_28d, sales_std_28d]
+  # Per column: Wasserstein distance (how far the distribution moved, scaled by its spread).
+  # 0.2 = normal growth (~0.1) is OK, a real shift in demand is flagged.
+  drift_method: wasserstein
+  column_drift_threshold: 0.2
+  # Retrain if at least this share of the columns drifted ...
+  drift_share_threshold: 0.5
+  # ... or if the production model's SMAPE on the new batch is above this value
+  max_production_smape: 20.0
+
+promotion:
+  # Candidate replaces production only if its SMAPE is lower by at least this many points
+  # (evaluated on the SAME latest test data for both models)
+  min_improvement: 0.0

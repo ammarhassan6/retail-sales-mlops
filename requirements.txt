@@ -12,3 +12,4 @@ feast==0.68.0         # feature store (offline Parquet + online SQLite)
 pathspec==0.12.1      # feast would pull pathspec 1.x, which crashes dvc 3.59 - so we pin it here
 kfp==2.18.2           # Kubeflow Pipelines SDK: define, compile and submit the pipeline
 kfp-kubernetes==2.18.2  # KFP extension: Kubernetes Secrets / pull policy for pipeline steps
+evidently==0.7.23     # data drift reports (monitoring)
