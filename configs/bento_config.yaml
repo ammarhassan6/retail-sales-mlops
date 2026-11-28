@@ -7,10 +7,13 @@
 bentoml_model_name: retail-sales-forecaster
 
 # Where src/serving/model_loader.py takes the model from:
-#   local  = models/model.joblib from the DVC pipeline (`dvc pull`) - no credentials needed
-#   mlflow = the MLflow Model Registry on DagsHub (needs MLFLOW_* values in .env)
-source: local
+#   mlflow = the MLflow Model Registry on DagsHub: the version with `approved_alias`
+#            (needs the MLFLOW_* values in .env - see .env.example)
+#   local  = models/model.joblib from the DVC pipeline (no credentials; used by CI to
+#            test the packaging - this is the LATEST trained model, not necessarily production)
+source: mlflow
 
-# Which registry version counts as "approved" when source = mlflow.
-# evaluate.py gives the alias "candidate" to models that pass the quality gate.
-approved_alias: candidate
+# Which registry version is "approved" for serving (aliases are set by src/models/):
+#   candidate  = passed the quality gate in evaluate.py, NOT yet compared with production
+#   production = won the comparison in promote.py (or was chosen by a rollback) -> serve this
+approved_alias: production
