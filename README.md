@@ -150,14 +150,42 @@ kubectl get deploy,pods,svc
 `kubectl scale deployment retail-api --replicas=5`.
 
 ## 11. AWS
-The deployment steps (ECR, EC2, S3, CloudWatch, IAM with GitHub OIDC) and the exact cleanup commands
-are documented here by the team once the deployment is finished. A $5 budget alert is set before
-any resource is created.
+Region `ap-south-1`, everything free-tier sized and tagged `project=retail-sales-mlops`.
+
+| Service | Used for |
+|---|---|
+| ECR | private repository `retail-sales-api`, the last 3 images are kept |
+| EC2 | one `t3.micro` (Amazon Linux 2023 + Docker) running the API on port 80, no SSH (managed with SSM) |
+| S3 | private, versioned, encrypted bucket: copy of the raw data (`raw/`) and every deployed model (`models/<commit>/`) |
+| CloudWatch | container logs in the log group `/retail-sales-api`, kept 7 days |
+| IAM | instance role (pull from ECR, write logs, SSM) and a GitHub Actions role used through OIDC, only from `main` |
+
+Setup (once). First create a $5 budget alert in Billing. Then open AWS CloudShell in the console and run:
+```bash
+git clone https://github.com/ammarhassan6/retail-sales-mlops.git
+cd retail-sales-mlops
+bash infra/aws/setup.sh
+```
+The script prints five values. Add them in GitHub under Settings > Secrets and variables > Actions >
+Variables: `AWS_REGION`, `AWS_ROLE_ARN`, `ECR_REPOSITORY`, `EC2_INSTANCE_ID`, `S3_BUCKET`.
+
+Deploy: [.github/workflows/deploy.yml](.github/workflows/deploy.yml) runs after CI passes on `main`. It builds the
+image, pushes it to ECR with the short commit as tag, archives the model in S3, restarts the container on
+EC2 through SSM and calls `/health`, `/model-info` and `/predict` on the public address. It can also be
+started by hand under Actions > Deploy to AWS > Run workflow.
+
+Rollback: run the same workflow by hand and enter an older image tag (7-character commit). The image is
+not rebuilt, the instance simply runs the older image again.
+
+Cleanup after the demo (in CloudShell), then delete the five GitHub variables:
+```bash
+bash infra/aws/cleanup.sh
+```
 
 ## 12. Cleanup
 ```powershell
 docker compose down                                   # in the project root and in pipelines\airflow
 minikube stop -p mlops ; minikube stop -p api         # or: minikube delete -p <profile>
 ```
-On AWS: terminate the EC2 instance, delete the ECR repository, empty and delete the S3 bucket,
-delete the CloudWatch log groups and the IAM role, release any Elastic IP, and check the bill the next day.
+On AWS: `bash infra/aws/cleanup.sh` in CloudShell (terminates EC2, deletes the ECR repository, S3 bucket,
+log group, IAM roles and OIDC provider). Check the bill the next day.
