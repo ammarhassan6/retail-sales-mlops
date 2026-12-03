@@ -112,9 +112,9 @@ jobs:
       - name: Deploy a new Container Apps revision
         run: |
           az extension add --name containerapp --upgrade --yes --only-show-errors
-          # every deploy = new revision (old ones stay listed -> also visible as history)
+          # a new image = a new revision; it replaces the active one (single-revision mode)
           az containerapp update --resource-group "$RESOURCE_GROUP" --name "$CONTAINER_APP" \
-            --image "$IMAGE:$IMAGE_TAG" --revision-suffix "r${IMAGE_TAG}-${GITHUB_RUN_NUMBER}" -o none
+            --image "$IMAGE:$IMAGE_TAG" -o none
           # our API listens on 8000 (the placeholder image from setup.sh used 80)
           az containerapp ingress update --resource-group "$RESOURCE_GROUP" --name "$CONTAINER_APP" \
             --target-port 8000 -o none

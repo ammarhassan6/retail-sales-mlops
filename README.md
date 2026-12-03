@@ -152,15 +152,15 @@ kubectl get deploy,pods,svc
 ## 11. Cloud deployment (Azure)
 Our AWS account was suspended when its free plan ended, so the instructor approved deploying the same
 architecture on Azure with the Azure for Students credit. Everything is in one resource group,
-`rg-retail-sales-mlops`, region `centralindia`.
+`rg-retail-sales-mlops`, region `uaenorth` (one of the regions our student subscription allows).
 
 | Need (spec name) | Azure service we use |
 |---|---|
 | Container images (ECR) | Azure Container Registry, Basic |
-| API hosting (EC2 / ECS) | Azure Container Apps: public HTTPS URL, 0 to 2 replicas, one revision per deploy |
+| API hosting (EC2 / ECS) | Azure Container Apps (express environment): public HTTPS URL, 0 to 2 replicas, each deploy replaces the active revision |
 | Data and model storage (S3) | Blob Storage, private and versioned: `raw/` (dataset copy) and `models/<commit>/` |
 | Logs (CloudWatch) | Log Analytics workspace (container console logs), 30 days |
-| Access (IAM) | managed identity with a federated credential: GitHub Actions logs in with OIDC, only from `main` |
+| Access (IAM) | managed identities: one for GitHub Actions (OIDC, only from `main`), one that only pulls images (AcrPull) |
 
 Setup (once). Set a cost alert first (Cost Management > Budgets, or check the credit balance at
 microsoftazuresponsorships.com). Then open Cloud Shell (Bash) in the Azure portal and run:

@@ -16,7 +16,7 @@
 # ------------------------------------------------------------------
 set -euo pipefail
 
-LOCATION="${LOCATION:-centralindia}"       # student subscriptions only allow a few regions (see README)
+LOCATION="${LOCATION:-uaenorth}"           # student subscriptions only allow a few regions (see README)
 PROJECT="retail-sales-mlops"
 RG="rg-retail-sales-mlops"
 GITHUB_REPO="ammarhassan6/retail-sales-mlops"
@@ -24,6 +24,17 @@ APP="retail-sales-api"
 ENV_NAME="cae-retail-api"
 LOG_WORKSPACE="law-retail-api"
 IDENTITY="id-github-deploy"
+PULL_IDENTITY="id-acr-pull"
+
+# Give a role to an identity, but only if it doesn't have it yet (so the script can be re-run)
+assign_role() {   # usage: assign_role <principal-id> <role> <scope>
+  local count
+  count=$(az role assignment list --assignee "$1" --role "$2" --scope "$3" --query "length(@)" -o tsv)
+  if [ "$count" = "0" ]; then
+    az role assignment create --assignee-object-id "$1" --assignee-principal-type ServicePrincipal \
+      --role "$2" --scope "$3" -o none
+  fi
+}
 
 SUB_ID=$(az account show --query id -o tsv)
 TENANT_ID=$(az account show --query tenantId -o tsv)
@@ -54,7 +65,11 @@ az storage account create --resource-group "$RG" --name "$STORAGE" --sku Standar
 az storage account blob-service-properties update --resource-group "$RG" --account-name "$STORAGE" \
   --enable-versioning true -o none
 for container in raw models; do
-  az storage container-rm create --resource-group "$RG" --storage-account "$STORAGE" --name "$container" -o none
+  exists=$(az storage container-rm exists --resource-group "$RG" --storage-account "$STORAGE" \
+    --name "$container" --query exists -o tsv)
+  if [ "$exists" != "true" ]; then
+    az storage container-rm create --resource-group "$RG" --storage-account "$STORAGE" --name "$container" -o none
+  fi
 done
 
 echo "== Log Analytics workspace $LOG_WORKSPACE"
@@ -75,14 +90,18 @@ if ! az containerapp show -g "$RG" -n "$APP" -o none 2> /dev/null; then
   az containerapp create --resource-group "$RG" --name "$APP" --environment "$ENV_NAME" \
     --image mcr.microsoft.com/k8se/quickstart:latest --target-port 80 --ingress external \
     --cpu 0.5 --memory 1.0Gi --min-replicas 0 --max-replicas 2 \
-    --system-assigned --tags project="$PROJECT" -o none
+    --tags project="$PROJECT" -o none
 fi
-# The app pulls images from our registry with its own managed identity (no registry password)
-APP_PRINCIPAL=$(az containerapp show -g "$RG" -n "$APP" --query identity.principalId -o tsv)
+# The app pulls images from our registry with a user-assigned managed identity that may ONLY pull
+# (AcrPull) - no registry password. (Express environments don't support system-assigned identities.)
+echo "== Pull identity $PULL_IDENTITY (AcrPull on our registry)"
+az identity create --resource-group "$RG" --name "$PULL_IDENTITY" --tags project="$PROJECT" -o none
+PULL_ID=$(az identity show -g "$RG" -n "$PULL_IDENTITY" --query id -o tsv)
+PULL_PRINCIPAL=$(az identity show -g "$RG" -n "$PULL_IDENTITY" --query principalId -o tsv)
 ACR_ID=$(az acr show -g "$RG" -n "$ACR" --query id -o tsv)
-az role assignment create --assignee-object-id "$APP_PRINCIPAL" --assignee-principal-type ServicePrincipal \
-  --role AcrPull --scope "$ACR_ID" -o none
-az containerapp registry set -g "$RG" -n "$APP" --server "${ACR}.azurecr.io" --identity system -o none
+assign_role "$PULL_PRINCIPAL" AcrPull "$ACR_ID"
+az containerapp identity assign -g "$RG" -n "$APP" --user-assigned "$PULL_ID" -o none
+az containerapp registry set -g "$RG" -n "$APP" --server "${ACR}.azurecr.io" --identity "$PULL_ID" -o none
 
 echo "== Identity for GitHub Actions (OIDC, only from the main branch)"
 az identity create --resource-group "$RG" --name "$IDENTITY" --tags project="$PROJECT" -o none
@@ -94,11 +113,8 @@ az identity federated-credential create --resource-group "$RG" --identity-name "
 # Permissions: manage resources in THIS resource group only + write to the "models" container only
 RG_ID=$(az group show -n "$RG" --query id -o tsv)
 STORAGE_ID=$(az storage account show -g "$RG" -n "$STORAGE" --query id -o tsv)
-az role assignment create --assignee-object-id "$GITHUB_PRINCIPAL" --assignee-principal-type ServicePrincipal \
-  --role Contributor --scope "$RG_ID" -o none
-az role assignment create --assignee-object-id "$GITHUB_PRINCIPAL" --assignee-principal-type ServicePrincipal \
-  --role "Storage Blob Data Contributor" \
-  --scope "${STORAGE_ID}/blobServices/default/containers/models" -o none
+assign_role "$GITHUB_PRINCIPAL" Contributor "$RG_ID"
+assign_role "$GITHUB_PRINCIPAL" "Storage Blob Data Contributor" "${STORAGE_ID}/blobServices/default/containers/models"
 
 FQDN=$(az containerapp show -g "$RG" -n "$APP" --query properties.configuration.ingress.fqdn -o tsv)
 
