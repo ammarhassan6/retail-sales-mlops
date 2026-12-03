@@ -1,0 +1,121 @@
+<!doctype html>
+<!--
+  Web page for trying the API in a browser (served by Flask at "/").
+  It only calls the same public endpoints as any other client: GET /model-info and POST /predict.
+  No extra Python libraries; plain HTML + CSS + JavaScript (app.css, app.js).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Store replenishment</title>
+  <meta name="description" content="Forecast daily sales for one product in one store and see whether to reorder.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Store replenishment</h1>
+        <p class="lede">Forecast daily sales for one product in one store, and see whether to reorder.</p>
+      </div>
+    </div>
+    <dl class="model-strip" id="model-strip" aria-label="Model being served">
+      <div><dt>Model version</dt><dd id="m-version">…</dd></div>
+      <div><dt>Forecast error</dt><dd id="m-error">…</dd></div>
+      <div><dt>Status</dt><dd id="m-status"><span class="dot" aria-hidden="true"></span><span>Checking</span></dd></div>
+    </dl>
+  </header>
+
+  <main class="layout">
+    <form class="panel order-form" id="order-form" novalidate>
+      <h2 class="panel-title">What to check</h2>
+
+      <div class="field-pair">
+        <label class="field">
+          <span>Store</span>
+          <input type="number" name="store" min="1" max="10" step="1" value="1" required inputmode="numeric">
+          <small>1 to 10</small>
+        </label>
+        <label class="field">
+          <span>Item</span>
+          <input type="number" name="item" min="1" max="50" step="1" value="1" required inputmode="numeric">
+          <small>1 to 50</small>
+        </label>
+      </div>
+
+      <div class="field-pair">
+        <label class="field">
+          <span>First day</span>
+          <input type="date" name="start_date" value="2018-01-01" required>
+        </label>
+        <label class="field">
+          <span>Days to forecast</span>
+          <input type="number" name="horizon_days" min="1" max="28" step="1" value="14" required inputmode="numeric">
+          <small>Up to 28</small>
+        </label>
+      </div>
+
+      <div class="field-pair">
+        <label class="field">
+          <span>Units on hand</span>
+          <input type="number" name="current_stock" min="0" step="1" value="120" required inputmode="numeric">
+        </label>
+        <label class="field">
+          <span>Supplier lead time</span>
+          <input type="number" name="lead_time_days" min="1" max="28" step="1" value="7" required inputmode="numeric">
+          <small>Days until a new order arrives</small>
+        </label>
+      </div>
+
+      <button type="submit" class="primary" id="submit-btn">Forecast demand</button>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+    </form>
+
+    <section class="results" id="results" aria-live="polite" aria-busy="false">
+      <p class="empty" id="empty-state">Choose a store and an item, then select Forecast demand.</p>
+
+      <div id="result-body" hidden>
+        <article class="tag" id="tag">
+          <span class="tag-hole" aria-hidden="true"></span>
+          <p class="tag-eyebrow" id="tag-eyebrow">Store 1 · Item 1</p>
+          <p class="tag-headline" id="tag-headline">Order 0 units</p>
+          <p class="tag-reason" id="tag-reason"></p>
+        </article>
+
+        <div class="panel runway-panel">
+          <h2 class="panel-title">Why: stock against the reorder point</h2>
+          <div class="runway" id="runway" role="img"></div>
+          <ul class="runway-key" id="runway-key"></ul>
+        </div>
+
+        <div class="panel chart-panel">
+          <div class="chart-head">
+            <h2 class="panel-title">Expected sales per day</h2>
+            <p class="chart-note" id="chart-note"></p>
+          </div>
+          <div class="chart-wrap">
+            <svg id="chart" class="chart" role="img" aria-labelledby="chart-desc"></svg>
+            <p id="chart-desc" class="visually-hidden"></p>
+            <div class="tooltip" id="tooltip" hidden></div>
+          </div>
+          <details class="table-view">
+            <summary>Show as table</summary>
+            <table>
+              <thead><tr><th scope="col">Date</th><th scope="col">Expected sales</th></tr></thead>
+              <tbody id="table-body"></tbody>
+            </table>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="provenance" id="provenance">Loading model details…</footer>
+</body>
+</html>

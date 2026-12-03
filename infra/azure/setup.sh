@@ -24,7 +24,7 @@ APP="retail-sales-api"
 ENV_NAME="cae-retail-api"
 LOG_WORKSPACE="law-retail-api"
 IDENTITY="id-github-deploy"
-PULL_IDENTITY="id-acr-pull"
+PULL_TOKEN="app-pull"            # registry token that can only pull images
 
 # Give a role to an identity, but only if it doesn't have it yet (so the script can be re-run)
 assign_role() {   # usage: assign_role <principal-id> <role> <scope>
@@ -92,24 +92,34 @@ if ! az containerapp show -g "$RG" -n "$APP" -o none 2> /dev/null; then
     --cpu 0.5 --memory 1.0Gi --min-replicas 0 --max-replicas 2 \
     --tags project="$PROJECT" -o none
 fi
-# The app pulls images from our registry with a user-assigned managed identity that may ONLY pull
-# (AcrPull) - no registry password. (Express environments don't support system-assigned identities.)
-echo "== Pull identity $PULL_IDENTITY (AcrPull on our registry)"
-az identity create --resource-group "$RG" --name "$PULL_IDENTITY" --tags project="$PROJECT" -o none
-PULL_ID=$(az identity show -g "$RG" -n "$PULL_IDENTITY" --query id -o tsv)
-PULL_PRINCIPAL=$(az identity show -g "$RG" -n "$PULL_IDENTITY" --query principalId -o tsv)
-ACR_ID=$(az acr show -g "$RG" -n "$ACR" --query id -o tsv)
-assign_role "$PULL_PRINCIPAL" AcrPull "$ACR_ID"
-az containerapp identity assign -g "$RG" -n "$APP" --user-assigned "$PULL_ID" -o none
-az containerapp registry set -g "$RG" -n "$APP" --server "${ACR}.azurecr.io" --identity "$PULL_ID" -o none
+# The app pulls images with a registry TOKEN that may ONLY pull (built-in scope map _repositories_pull),
+# valid 30 days. Its password goes straight into the app's encrypted secrets - never printed, never in GitHub.
+# (Pulling with a managed identity failed on the Container Apps "express" environment.)
+echo "== Pull-only registry token $PULL_TOKEN"
+if az acr token show --registry "$ACR" --name "$PULL_TOKEN" -o none 2> /dev/null; then
+  PULL_PASSWORD=$(az acr token credential generate --registry "$ACR" --name "$PULL_TOKEN" --password1 \
+    --expiration-in-days 30 --query "passwords[0].value" -o tsv --only-show-errors)
+else
+  PULL_PASSWORD=$(az acr token create --registry "$ACR" --name "$PULL_TOKEN" --scope-map _repositories_pull \
+    --expiration-in-days 30 --query "credentials.passwords[0].value" -o tsv --only-show-errors)
+fi
+az containerapp registry set -g "$RG" -n "$APP" --server "${ACR}.azurecr.io" \
+  --username "$PULL_TOKEN" --password "$PULL_PASSWORD" -o none
+unset PULL_PASSWORD
 
 echo "== Identity for GitHub Actions (OIDC, only from the main branch)"
 az identity create --resource-group "$RG" --name "$IDENTITY" --tags project="$PROJECT" -o none
 CLIENT_ID=$(az identity show -g "$RG" -n "$IDENTITY" --query clientId -o tsv)
 GITHUB_PRINCIPAL=$(az identity show -g "$RG" -n "$IDENTITY" --query principalId -o tsv)
+# GitHub's OIDC token names the repo either as "owner/repo" or, in the newer format, with the
+# account and repository ids ("owner@123/repo@456"). Trust both forms - still only the main branch.
+REPO_IDS=$(curl -s "https://api.github.com/repos/${GITHUB_REPO}" | jq -r '"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"')
 az identity federated-credential create --resource-group "$RG" --identity-name "$IDENTITY" \
   --name github-main --issuer https://token.actions.githubusercontent.com \
   --subject "repo:${GITHUB_REPO}:ref:refs/heads/main" --audiences api://AzureADTokenExchange -o none
+az identity federated-credential create --resource-group "$RG" --identity-name "$IDENTITY" \
+  --name github-main-ids --issuer https://token.actions.githubusercontent.com \
+  --subject "repo:${REPO_IDS}:ref:refs/heads/main" --audiences api://AzureADTokenExchange -o none
 # Permissions: manage resources in THIS resource group only + write to the "models" container only
 RG_ID=$(az group show -n "$RG" --query id -o tsv)
 STORAGE_ID=$(az storage account show -g "$RG" -n "$STORAGE" --query id -o tsv)
