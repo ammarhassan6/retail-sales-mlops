@@ -1,6 +1,7 @@
 """Flask REST API: daily sales forecast + inventory (reorder) recommendation.
 
 Endpoints:
+  GET  /            -> small web page to try the API in a browser (src/api/static/)
   GET  /health      -> is the API up and is the model loaded? (used later by Docker/Kubernetes probes)
   GET  /model-info  -> which model is served: type, registry version, metrics, data + code version
   POST /predict     -> forecast for one store-item for the next N days + reorder recommendation
@@ -35,6 +36,14 @@ from src.utils.logger import get_logger
 from src.utils.versioning import git_commit
 
 logger = get_logger(__name__)
+
+# Browser security headers. The web page may only load its own scripts/styles (plus Google Fonts),
+# may only call this API, and may not be put inside another site's frame (clickjacking).
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
+    "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; "
+    "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+)
 
 
 def load_artifacts() -> dict | None:
@@ -201,7 +210,15 @@ def create_app(artifacts: dict | None) -> Flask:
             metrics.LATENCY.labels(endpoint).observe(time.perf_counter() - g.start_time)
             if response.status_code == 400:
                 metrics.INVALID_REQUESTS.labels(endpoint).inc()
+        response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
+
+    @app.get("/")
+    def web_page():
+        # static/index.html + app.css + app.js (Flask serves src/api/static/ at /static/)
+        return app.send_static_file("index.html")
 
     @app.get("/metrics")
     def prometheus_metrics():

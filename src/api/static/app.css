@@ -1,0 +1,334 @@
+/* Store replenishment page - stockroom look: concrete grey, slate ink, pallet blue,
+   and safety yellow used for one thing only: the reorder tag. */
+
+:root {
+  --floor: #E7E9E4;          /* page background: polished concrete */
+  --panel: #F6F7F4;          /* cards and chart surface */
+  --ink: #17232D;            /* text */
+  --ink-soft: #55626C;       /* secondary text */
+  --rule: #CDD3CC;           /* hairlines, grid */
+  --pallet: #2563B8;         /* forecast bars, focus */
+  --amber: #C99700;          /* safety stock (always shown with stripes + a label) */
+  --safety: #F2C230;         /* the reorder tag */
+  --tag-ink: #1B1A12;
+  --ok: #2E7D4F;             /* "no order needed" */
+  --error: #B3261E;
+  --lead-band: rgba(37, 99, 184, 0.07);
+
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --body: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+  --radius: 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --floor: #0F1418;
+    --panel: #151B21;
+    --ink: #E6EBEE;
+    --ink-soft: #97A3AC;
+    --rule: #2A333B;
+    --pallet: #5B9BE6;
+    --amber: #C4961A;
+    --safety: #F2C230;
+    --ok: #5CB883;
+    --error: #FF8A80;
+    --lead-band: rgba(91, 155, 230, 0.10);
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--floor);
+  color: var(--ink);
+  font: 400 16px/1.5 var(--body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, p { margin: 0; }
+
+/* ---------- top bar ---------- */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px 32px;
+  padding: 28px clamp(16px, 4vw, 48px) 20px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.brand { display: flex; gap: 14px; align-items: flex-start; }
+
+/* a small floor-marking chevron, the only decoration up here */
+.brand-mark {
+  flex: none;
+  width: 14px;
+  height: 46px;
+  margin-top: 4px;
+  background: repeating-linear-gradient(-45deg, var(--safety) 0 6px, var(--ink) 6px 12px);
+  border-radius: 2px;
+}
+
+h1 {
+  font: 700 clamp(30px, 4vw, 40px)/1 var(--display);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+.lede { margin-top: 6px; color: var(--ink-soft); max-width: 46ch; }
+
+.model-strip { display: flex; gap: 28px; margin: 0; }
+.model-strip div { min-width: 0; }
+.model-strip dt {
+  font: 600 12px/1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.model-strip dd {
+  margin: 6px 0 0;
+  font: 500 18px/1.1 var(--mono);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rule); }
+.dot.live { background: var(--ok); }
+.dot.down { background: var(--error); }
+
+/* ---------- layout ---------- */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 24px;
+  padding: 24px clamp(16px, 4vw, 48px) 32px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .model-strip { gap: 20px; }
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+
+.panel-title {
+  font: 600 14px/1.2 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+/* ---------- form ---------- */
+.order-form { display: grid; gap: 16px; position: sticky; top: 16px; }
+@media (max-width: 860px) { .order-form { position: static; } }
+
+.field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+
+.field { display: grid; gap: 4px; align-content: start; }
+.field span { font-weight: 600; font-size: 14px; }
+.field small { color: var(--ink-soft); font-size: 12px; }
+
+input {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--floor);
+  color: var(--ink);
+  font: 500 16px/1.2 var(--mono);
+  height: 42px;
+}
+input:hover { border-color: var(--ink-soft); }
+
+input:focus-visible, button:focus-visible, summary:focus-visible, .bar-hit:focus-visible {
+  outline: 3px solid var(--pallet);
+  outline-offset: 2px;
+}
+
+button.primary {
+  margin-top: 4px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--panel);
+  font: 700 18px/1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+button.primary:hover { background: var(--pallet); color: #fff; }
+button.primary:disabled { opacity: 0.6; cursor: progress; }
+
+.form-error {
+  color: var(--error);
+  font-weight: 500;
+  border-left: 3px solid var(--error);
+  padding-left: 10px;
+}
+
+/* ---------- results ---------- */
+.results { display: grid; gap: 20px; min-width: 0; }
+#result-body { display: grid; gap: 20px; }
+.empty {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--ink-soft);
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius);
+}
+
+/* The reorder tag: a hanging shelf tag in safety yellow (the signature element) */
+.tag {
+  position: relative;
+  padding: 22px 24px 22px 64px;
+  background: var(--safety);
+  color: var(--tag-ink);
+  clip-path: polygon(14px 0, 100% 0, 100% 100%, 14px 100%, 0 calc(100% - 14px), 0 14px);
+}
+.tag.calm { background: var(--panel); color: var(--ink); border: 1px solid var(--rule); clip-path: none; border-radius: var(--radius); }
+.tag-hole {
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--floor);
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.18);
+}
+.tag.calm .tag-hole { box-shadow: inset 0 0 0 2px var(--rule); }
+.tag-eyebrow {
+  font: 600 13px/1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.tag-headline {
+  margin-top: 6px;
+  font: 700 clamp(38px, 6vw, 56px)/0.95 var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.005em;
+}
+.tag.calm .tag-headline { color: var(--ok); }
+.tag-reason { margin-top: 10px; font-size: 15px; max-width: 60ch; }
+
+/* Stock runway: lead-time demand | safety stock, with a marker for stock on hand */
+.runway {
+  position: relative;
+  height: 44px;
+  margin: 40px 0 8px;
+  border-radius: 6px;
+  background: var(--floor);
+}
+.seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+}
+.seg-demand { background: var(--pallet); }
+.seg-safety {
+  /* stripes = texture, so it is not told apart by colour alone */
+  background: repeating-linear-gradient(-45deg, var(--amber) 0 7px, var(--panel) 7px 11px);
+}
+.marker {
+  position: absolute;
+  top: -30px;
+  bottom: -6px;
+  width: 0;
+  border-left: 2px solid var(--ink);
+}
+.marker span {
+  position: absolute;
+  bottom: 100%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 500 13px/1 var(--mono);
+  padding-bottom: 4px;
+}
+.marker.edge-right span { transform: translateX(calc(-100% + 2px)); }
+.marker.edge-left span { transform: none; }
+.marker.rop { border-left-style: dashed; top: -6px; bottom: -30px; }
+.marker.rop span { bottom: auto; top: 100%; padding: 4px 0 0; }
+
+.runway-key {
+  list-style: none;
+  margin: 48px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: 14px;
+}
+.runway-key li { display: flex; align-items: center; gap: 8px; }
+.runway-key b { font: 500 14px/1 var(--mono); }
+.swatch { width: 18px; height: 12px; border-radius: 3px; }
+.swatch.demand { background: var(--pallet); }
+.swatch.safety { background: repeating-linear-gradient(-45deg, var(--amber) 0 4px, var(--panel) 4px 6px); }
+.swatch.line { width: 0; height: 14px; border-left: 2px solid var(--ink); border-radius: 0; }
+
+/* Forecast chart */
+.chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.chart-note { color: var(--ink-soft); font-size: 14px; }
+.chart-wrap { position: relative; margin-top: 12px; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.chart .grid line { stroke: var(--rule); stroke-width: 1; }
+.chart .axis text, .chart text.axis { fill: var(--ink-soft); font: 400 11px var(--mono); }
+.chart .bar { fill: var(--pallet); transition: opacity 0.15s; }
+.chart .bar.dim { opacity: 0.45; }
+.chart .lead-band { fill: var(--lead-band); }
+.chart .lead-label { fill: var(--ink-soft); font: 600 11px var(--display); letter-spacing: 0.08em; text-transform: uppercase; }
+.chart .peak-label { fill: var(--ink); font: 500 12px var(--mono); }
+.bar-hit { fill: transparent; cursor: default; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .chart .bar { animation: rise 0.45s ease-out both; transform-origin: bottom; transform-box: fill-box; }
+  @keyframes rise { from { transform: scaleY(0); } }
+}
+
+.tooltip {
+  position: absolute;
+  pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--panel);
+  font: 500 13px/1.3 var(--mono);
+  transform: translate(-50%, calc(-100% - 10px));
+  white-space: nowrap;
+}
+
+.table-view { margin-top: 14px; font-size: 14px; }
+.table-view summary { cursor: pointer; color: var(--pallet); font-weight: 600; width: max-content; }
+.table-view table { margin-top: 10px; border-collapse: collapse; min-width: 260px; }
+.table-view th, .table-view td { text-align: left; padding: 6px 16px 6px 0; border-bottom: 1px solid var(--rule); }
+.table-view td:last-child { font-family: var(--mono); }
+
+/* ---------- footer ---------- */
+.provenance {
+  padding: 16px clamp(16px, 4vw, 48px) 32px;
+  color: var(--ink-soft);
+  font: 400 12px/1.6 var(--mono);
+  border-top: 1px solid var(--rule);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

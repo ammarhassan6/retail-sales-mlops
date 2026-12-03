@@ -69,7 +69,7 @@ Restore an older data version: `git checkout <commit>` and then `dvc checkout`.
 
 ## 3. API (Flask)
 ```powershell
-python -m src.api.app                                   # http://127.0.0.1:8000
+python -m src.api.app                                   # web page: http://127.0.0.1:8000
 Invoke-RestMethod http://127.0.0.1:8000/health
 Invoke-RestMethod http://127.0.0.1:8000/model-info
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType "application/json" `
@@ -83,6 +83,10 @@ Example answer (shortened):
                "current_stock": 120, "should_reorder": true, "recommended_order_quantity": 17}}
 ```
 Bad input (missing fields, wrong types, unknown store/item, horizon over 28 days) returns 400 with a message.
+
+Opening the API address in a browser shows a small page (`src/api/static/`) for trying it: pick a store and
+item, enter units on hand and the supplier lead time, and it shows the daily forecast and whether to reorder.
+It only calls `/model-info` and `/predict`, like any other client.
 
 ## 4. Docker, Prometheus and Grafana
 ```powershell
@@ -160,7 +164,7 @@ architecture on Azure with the Azure for Students credit. Everything is in one r
 | API hosting (EC2 / ECS) | Azure Container Apps (express environment): public HTTPS URL, 0 to 2 replicas, each deploy replaces the active revision |
 | Data and model storage (S3) | Blob Storage, private and versioned: `raw/` (dataset copy) and `models/<commit>/` |
 | Logs (CloudWatch) | Log Analytics workspace (container console logs), 30 days |
-| Access (IAM) | managed identities: one for GitHub Actions (OIDC, only from `main`), one that only pulls images (AcrPull) |
+| Access (IAM) | managed identity for GitHub Actions (OIDC, only from `main`); the app pulls images with a pull-only registry token (30 days) |
 
 Setup (once). Set a cost alert first (Cost Management > Budgets, or check the credit balance at
 microsoftazuresponsorships.com). Then open Cloud Shell (Bash) in the Azure portal and run:
