@@ -149,15 +149,48 @@ kubectl get deploy,pods,svc
 3 replicas with readiness and liveness probes on `/health`. Scale with
 `kubectl scale deployment retail-api --replicas=5`.
 
-## 11. AWS
-The deployment steps (ECR, EC2, S3, CloudWatch, IAM with GitHub OIDC) and the exact cleanup commands
-are documented here by the team once the deployment is finished. A $5 budget alert is set before
-any resource is created.
+## 11. Cloud deployment (Azure)
+Our AWS account was suspended when its free plan ended, so the instructor approved deploying the same
+architecture on Azure with the Azure for Students credit. Everything is in one resource group,
+`rg-retail-sales-mlops`, region `uaenorth` (one of the regions our student subscription allows).
+
+| Need (spec name) | Azure service we use |
+|---|---|
+| Container images (ECR) | Azure Container Registry, Basic |
+| API hosting (EC2 / ECS) | Azure Container Apps (express environment): public HTTPS URL, 0 to 2 replicas, each deploy replaces the active revision |
+| Data and model storage (S3) | Blob Storage, private and versioned: `raw/` (dataset copy) and `models/<commit>/` |
+| Logs (CloudWatch) | Log Analytics workspace (container console logs), 30 days |
+| Access (IAM) | managed identities: one for GitHub Actions (OIDC, only from `main`), one that only pulls images (AcrPull) |
+
+Setup (once). Set a cost alert first (Cost Management > Budgets, or check the credit balance at
+microsoftazuresponsorships.com). Then open Cloud Shell (Bash) in the Azure portal and run:
+```bash
+git clone https://github.com/ammarhassan6/retail-sales-mlops.git
+cd retail-sales-mlops
+bash infra/azure/setup.sh
+```
+If the region is refused (student subscriptions only allow some regions), run
+`LOCATION=<allowed region> bash infra/azure/setup.sh`. The script prints seven values. Add them in GitHub under
+Settings > Secrets and variables > Actions > Variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+`AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `ACR_NAME`, `CONTAINER_APP`, `STORAGE_ACCOUNT`.
+
+Deploy: [.github/workflows/deploy.yml](.github/workflows/deploy.yml) runs after CI passes on `main`. It builds the
+image, pushes it to the registry with the short commit as tag, archives the model in Blob Storage, creates a
+new Container Apps revision and calls `/health`, `/model-info` and `/predict` on the public URL. It can also be
+started by hand under Actions > Deploy to Azure > Run workflow.
+
+Rollback: run the same workflow by hand and enter an older image tag (7-character commit). The image is not
+rebuilt; a new revision with the older image goes live.
+
+Cleanup after the demo (in Cloud Shell), then delete the seven GitHub variables:
+```bash
+bash infra/azure/cleanup.sh
+```
 
 ## 12. Cleanup
 ```powershell
 docker compose down                                   # in the project root and in pipelines\airflow
 minikube stop -p mlops ; minikube stop -p api         # or: minikube delete -p <profile>
 ```
-On AWS: terminate the EC2 instance, delete the ECR repository, empty and delete the S3 bucket,
-delete the CloudWatch log groups and the IAM role, release any Elastic IP, and check the bill the next day.
+On Azure: `bash infra/azure/cleanup.sh` in Cloud Shell deletes the whole resource group (registry, storage,
+logs, container app, identity). Check Cost Management the next day.

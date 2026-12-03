@@ -1,0 +1,135 @@
+# ------------------------------------------------------------------
+# Deploy the API to Azure Container Apps (instructor-approved replacement for AWS).
+#
+# When: automatically after the CI workflow succeeded for a push to main (= a merged PR),
+#       or by hand: Actions -> "Deploy to Azure" -> Run workflow.
+#       Running it by hand with an older image tag = ROLLBACK to that version.
+# Steps: log in to Azure with OIDC (no stored secrets) -> download the model with DVC ->
+#        build the image -> push it to Azure Container Registry (tag = short git commit) ->
+#        archive the model in Blob Storage -> create a new Container Apps revision with that image ->
+#        smoke test the public HTTPS URL.
+#
+# Settings are GitHub Actions VARIABLES (not secret), printed by infra/azure/setup.sh:
+# AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, ACR_NAME,
+# CONTAINER_APP, STORAGE_ACCOUNT. If AZURE_CLIENT_ID is not set (e.g. after cleanup) the job is skipped.
+# ------------------------------------------------------------------
+name: Deploy to Azure
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Rollback: redeploy an existing image tag (7-char commit). Empty = build the current main."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write        # lets the job request the GitHub OIDC token that Azure trusts
+
+concurrency:
+  group: deploy-azure    # never two deploys at the same time
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, push and deploy
+    if: >-
+      vars.AZURE_CLIENT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      ACR_NAME: ${{ vars.ACR_NAME }}
+      CONTAINER_APP: ${{ vars.CONTAINER_APP }}
+      STORAGE_ACCOUNT: ${{ vars.STORAGE_ACCOUNT }}
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.COMMIT }}            # exactly the commit that passed CI
+
+      - name: Choose the image tag (new build or rollback)
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}   # passed as env, never pasted into the script
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            if ! echo "$INPUT_TAG" | grep -Eq '^[0-9a-f]{7}$'; then
+              echo "::error::image_tag must be a 7-character commit hash"; exit 1
+            fi
+            echo "IMAGE_TAG=$INPUT_TAG" >> "$GITHUB_ENV"
+            echo "BUILD=false" >> "$GITHUB_ENV"
+          else
+            echo "IMAGE_TAG=${COMMIT::7}" >> "$GITHUB_ENV"
+            echo "BUILD=true" >> "$GITHUB_ENV"
+          fi
+          echo "IMAGE=${ACR_NAME}.azurecr.io/retail-sales-api" >> "$GITHUB_ENV"
+
+      - name: Log in to Azure with OIDC (short-lived token, no secrets)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Set up Python
+        if: env.BUILD == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Download the model from DagsHub (DVC)
+        if: env.BUILD == 'true'
+        env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          pip install "dvc[s3]==3.59.2" pathspec==0.12.1
+          dvc remote modify origin --local access_key_id "$DAGSHUB_TOKEN"
+          dvc remote modify origin --local secret_access_key "$DAGSHUB_TOKEN"
+          dvc pull models/model.joblib data/processed/latest_store_item_stats.parquet
+
+      - name: Build and push the image to Azure Container Registry
+        if: env.BUILD == 'true'
+        run: |
+          az acr login --name "$ACR_NAME"
+          docker build -f docker/Dockerfile.api --build-arg GIT_COMMIT="$IMAGE_TAG" -t "$IMAGE:$IMAGE_TAG" .
+          docker push "$IMAGE:$IMAGE_TAG"
+
+      - name: Archive the deployed model in Blob Storage
+        if: env.BUILD == 'true'
+        run: |
+          for f in models/model.joblib models/metadata.json reports/metrics.json; do
+            az storage blob upload --auth-mode login --account-name "$STORAGE_ACCOUNT" \
+              --container-name models --name "$IMAGE_TAG/$(basename "$f")" --file "$f" --overwrite --only-show-errors
+          done
+
+      - name: Deploy a new Container Apps revision
+        run: |
+          az extension add --name containerapp --upgrade --yes --only-show-errors
+          # a new image = a new revision; it replaces the active one (single-revision mode)
+          az containerapp update --resource-group "$RESOURCE_GROUP" --name "$CONTAINER_APP" \
+            --image "$IMAGE:$IMAGE_TAG" -o none
+          # our API listens on 8000 (the placeholder image from setup.sh used 80)
+          az containerapp ingress update --resource-group "$RESOURCE_GROUP" --name "$CONTAINER_APP" \
+            --target-port 8000 -o none
+
+      - name: Smoke test the public endpoint
+        run: |
+          FQDN=$(az containerapp show -g "$RESOURCE_GROUP" -n "$CONTAINER_APP" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          # the app scales to zero when idle -> the first call can take ~30 s (cold start + model load)
+          for i in $(seq 1 30); do
+            curl -sf "https://$FQDN/health" && break
+            sleep 10
+          done
+          curl -sf "https://$FQDN/health"
+          curl -sf "https://$FQDN/model-info"
+          curl -sf -X POST "https://$FQDN/predict" -H "Content-Type: application/json" \
+            -d '{"store": 1, "item": 1, "start_date": "2018-01-01", "horizon_days": 7, "current_stock": 120}'
+          echo "### Deployed image \`$IMAGE_TAG\` - API: https://$FQDN" >> "$GITHUB_STEP_SUMMARY"
