@@ -44,7 +44,7 @@ Figure 2. End-to-end workflow, from a code change to monitoring and rollback.
 | Testing and CI | pytest (94 tests), ruff, bandit, pip-audit, Trivy, GitHub Actions |
 | Serving | Flask + gunicorn, BentoML, Docker, Docker Compose |
 | Orchestration of the API | Kubernetes (minikube) |
-| Cloud | AWS (ECR, EC2, S3, CloudWatch, IAM) |
+| Cloud | Azure (Container Registry, Container Apps, Blob Storage, Log Analytics, managed identity), approved by the instructor in place of AWS |
 | Monitoring | Prometheus, Grafana, Evidently |
 
 The code is split into small modules under `src/` (data, features, models, inventory, monitoring, api, serving). Every pipeline step is a module that can be run on its own with `python -m`, and all settings live in `configs/*.yaml`, so nothing important is hard-coded.
@@ -252,7 +252,7 @@ Figure 27. The Kubeflow run started by Airflow, named after the git commit.
 
 ## 11. Testing and CI/CD
 
-There are 94 tests in total:
+There are 99 tests in total:
 
 | Type | What is tested |
 |---|---|
@@ -280,15 +280,27 @@ Figure 29. The DagsHub token stored as a repository secret.
 
 Figure 30. All checks pass, but merging is still blocked until a team member approves.
 
-[ADD SCREENSHOT (Person B): a CI run with all jobs green]
+The four main checks (lint, tests, security scans and the Docker job) are required on main, so a pull request with a red check cannot be merged. The very first CI run failed in the Docker job: the model download from DagsHub needs a token, and the secret was not set yet. The build, smoke test and scan were skipped, and after we added the secret the run passed.
 
-[ADD SCREENSHOT (Person B): a deliberately failing pull request where merging is blocked by a red check]
+![First CI run](docs/report_images/ci_first_run_failed.png)
+
+Figure 31. The first CI run: the Docker job stopped at the model download because the DagsHub secret was missing, so the later steps were skipped.
+
+To check that a failing test really stops a change, we opened a pull request with a deliberately broken test. The test check turned red, the Docker and BentoML jobs were skipped, and GitHub blocked the merge. The pull request was closed without merging.
+
+![Failing pull request](docs/report_images/ci_failing_pr_blocked.png)
+
+Figure 32. A deliberately failing test: the required test check is red, the build jobs are skipped and merging is blocked.
+
+![Workflow runs](docs/report_images/actions_runs_recent.png)
+
+Figure 33. Recent runs: CI on pull requests and on main, followed by the deployment workflow, all passing.
 
 Dependabot reported 61 vulnerability alerts. Almost all of them come from libraries pinned by MLflow 2.22, which we only use for training and not inside the served image. Upgrading to MLflow 3 would be a breaking change. We decided to block on what ships (the API image) and to document the rest instead of upgrading blindly. One pyarrow advisory affects only C++ code paths that the Python bindings do not use, so it is listed as a documented exception.
 
 ![Dependabot](docs/report_images/dependabot.png)
 
-Figure 31. Dependabot alerts, mostly from MLflow's pinned dependencies.
+Figure 34. Dependabot alerts, mostly from MLflow's pinned dependencies.
 
 ## 12. Serving: Flask API, Docker and BentoML
 
@@ -300,52 +312,169 @@ The Flask API (src/api/app.py) has three endpoints:
 
 Every field is validated. Bad input returns 400 with a clear message, and unexpected errors return a generic 500 without a stack trace. The full error is only written to the server log. The request size is limited to 10 KB.
 
+![Health check](docs/report_images/api_health.png)
+
+Figure 35. GET /health reports that the model is loaded.
+
+![Bad input](docs/report_images/api_bad_input.png)
+
+Figure 36. Bad input returns 400 with a clear message: an unknown store/item combination, and a horizon above the 28-day limit.
+
+Opening the API address in a browser shows a small web page for trying it without curl. It is plain HTML, CSS and JavaScript served by the same Flask app, so no extra library or server was needed, and it only calls /model-info and /predict like any other client. A store manager picks a store and an item, enters the units on hand and the supplier lead time, and sees the reorder decision, a bar that shows how the reorder point is built (expected sales during the lead time plus safety stock) and the daily forecast. Errors from the API, such as an unknown store, are shown in plain words. The page is protected by a Content-Security-Policy that only allows its own scripts and calls to this API.
+
+![Web page](docs/report_images/web_ui.png)
+
+Figure 37. The web page on the deployed API, for store 1 and item 1 with 120 units on hand.
+
 The API image uses python:3.12-slim, only the serving libraries, a non-root user, a HEALTHCHECK on /health and gunicorn as the production server. Docker Compose starts the API together with the MLflow UI, Prometheus and Grafana. A separate dev compose file keeps development settings apart from production.
 
-[ADD SCREENSHOT (Person B): docker ps showing the API container as healthy]
+The commit id is passed in as a build argument, so /model-info shows which code is running. The dependencies are installed before the code is copied, so changing the code does not reinstall every library. After the Trivy scan found a fixable vulnerability in the base image, we added a step that installs the Debian security updates.
 
-[ADD SCREENSHOT (Person B): docker compose ps with api, mlflow, prometheus and grafana]
+![Docker build](docs/report_images/docker_build.png)
 
-BentoML is the second serving path required by the addendum. The model loader stores the approved model, the feature snapshot and its metadata as one versioned BentoML model. The service reuses the Flask validation, feature and inventory code, and a test checks that BentoML and Flask return exactly the same forecast. The Bento is built and containerised in CI and smoke tested.
+Figure 38. Building the API image, including the security updates step added after the Trivy scan.
 
-[ADD SCREENSHOT (Person B): bentoml build output and the BentoML container answering /predict]
+![Healthy container](docs/report_images/docker_healthy.png)
+
+Figure 39. The container is reported as healthy by the HEALTHCHECK that calls /health.
+
+![Docker Compose](docs/report_images/compose_ps.png)
+
+Figure 40. Docker Compose running the API and the MLflow UI. Prometheus and Grafana were added to the same file later (section 15).
+
+BentoML is the second serving path required by the addendum; Flask stays the main API. The model loader (src/serving/model_loader.py) takes the version with the production alias from the MLflow registry and stores it, together with the feature snapshot and its metadata, as one versioned BentoML model. The service reuses the Flask validation, feature and inventory code, and a test checks that BentoML and Flask return exactly the same forecast. The Bento is built and containerised in CI and smoke tested.
+
+![Bento build](docs/report_images/bento_build.png)
+
+Figure 41. bentoml build creates a versioned Bento from the code, the configuration and the saved model.
+
+![BentoML prediction](docs/report_images/bento_predict.png)
+
+Figure 42. The BentoML container returns the same inventory decision as the Flask API.
+
+Because the loader follows the production alias, a model rollback in the registry also changes what BentoML serves. We tested this by moving the alias from version 6 to version 7, rebuilding the Bento and checking /model-info, and then moved the alias back.
+
+![BentoML model info](docs/report_images/bento_model_info.png)
+
+Figure 43. /model-info shows the served model: registry version 6 with the production alias, its git commit and data version.
+
+![BentoML rollback test](docs/report_images/bento_rollback.png)
+
+Figure 44. After the alias was moved to version 7 and the Bento rebuilt, /model-info shows version 7.
 
 ## 13. Kubernetes
 
 The API runs on a separate minikube profile as a Deployment with 3 replicas and a NodePort Service. The readiness probe uses /health, so a pod only receives traffic once the model is loaded. The liveness probe restarts a container that stops responding. Each container has CPU and memory requests and limits and runs as a non-root user. Rolling updates replace one pod at a time without reducing capacity.
 
-In the demo, requests were spread over the three pods, the Deployment was scaled to 5 replicas, a deleted pod was replaced within a few seconds, and a killed container was restarted by Kubernetes.
+![Kubernetes pods](docs/report_images/k8s_pods.png)
 
-[ADD SCREENSHOT (Person B): kubectl get deploy,pods,svc with 3/3 ready]
+Figure 45. The Deployment with three ready pods and the NodePort Service.
 
-[ADD SCREENSHOT (Person B): pod deleted and replaced, and container restart count]
+Requests sent through the Service were spread over all three pods (9, 5 and 10 requests). We then scaled the Deployment to 5 replicas.
+
+![Load balancing](docs/report_images/k8s_load_balancing.png)
+
+Figure 46. The Service spread the requests over the three pods.
+
+![Scaled](docs/report_images/k8s_scaled.png)
+
+Figure 47. After kubectl scale, the Deployment runs 5 replicas.
+
+To test self-healing we deleted one pod, and the Deployment created a new one straight away to keep 5 replicas. We also stopped the server process inside another pod: Kubernetes restarted the container, and the readiness probe kept the pod out of the Service (0/1 ready) until its model was loaded again.
+
+![Pod replaced](docs/report_images/k8s_pod_replaced.png)
+
+Figure 48. A deleted pod was replaced by a new one (13 seconds old) within seconds.
+
+![Container restarted](docs/report_images/k8s_restart.png)
+
+Figure 49. The stopped container was restarted (restart count 1); the pod shows 0/1 until it is ready again.
 
 Limitations: minikube is a single node, so losing that node stops everything. Scaling is manual (a HorizontalPodAutoscaler would need metrics-server). The Service balances connections rather than individual requests.
 
-## 14. AWS Deployment
+## 14. Cloud Deployment (Azure)
 
-[TO BE COMPLETED BY PERSON B after the deployment]
+We planned to use AWS, but our AWS account was closed when its free plan ended and was then suspended. With no other AWS credit available, the instructor approved deploying the same architecture on Azure, using the Azure for Students credit. Every AWS service named in the specification has a direct counterpart:
 
-Planned setup, chosen to stay within the free tier:
+| Specification (AWS) | Used on Azure | What it does for us |
+|---|---|---|
+| ECR | Azure Container Registry (Basic) | stores the API image, tagged with the short git commit |
+| EC2 / ECS | Azure Container Apps | runs the container behind a public HTTPS address, 0 to 2 replicas, scales to zero when idle |
+| S3 | Blob Storage | private and versioned: a copy of the raw data and every deployed model |
+| CloudWatch | Log Analytics workspace | container logs: requests, startup messages and prediction log lines |
+| IAM | managed identity with a federated credential | lets GitHub Actions log in with OIDC, only from the main branch |
+| Budgets | Cost Management budget | $5 with email alerts at 80% and 100% |
 
-- Amazon ECR: private repository for the API image, pushed by GitHub Actions after all checks pass, with a lifecycle rule keeping only the latest few images
-- Amazon EC2: one t3.micro instance running the container, with a security group that only opens the API port
-- Amazon S3: private bucket with versioning and encryption for model and data artifacts
-- CloudWatch: container logs with 7-day retention
-- IAM: GitHub Actions assumes a role through OIDC, so no long-lived access keys are stored, and the role can only push to our repository and deploy to our instance
-- Cost control: a $5 budget alert set up before anything else; every resource is tagged and deleted after the demo
+Everything lives in one resource group in UAE North, one of the five regions the student subscription allows. infra/azure/setup.sh creates it once from Azure Cloud Shell, and infra/azure/cleanup.sh deletes the whole resource group after the demo.
 
-[ADD SCREENSHOT (Person B): AWS budget alert]
+![Budget](docs/report_images/azure_budget.png)
 
-[ADD SCREENSHOT (Person B): image in ECR, running EC2 instance, a /predict call to the public endpoint, CloudWatch logs]
+Figure 50. The $5 budget on the student subscription, created before any resource.
+
+![Setup output](docs/report_images/azure_setup.png)
+
+Figure 51. The end of setup.sh: the values GitHub Actions needs (IDs partly hidden).
+
+Deployment is automatic. The workflow deploy.yml starts only after the CI workflow has passed on main, so untested code is never deployed. It logs in to Azure with OIDC, downloads the model with DVC, builds the image, pushes it to the registry, copies the model and its metadata to Blob Storage, switches the Container App to the new image and then calls /health, /model-info and /predict on the public address. If that smoke test fails, the run fails. Running the workflow by hand with an older image tag deploys that image again, which is how we roll back.
+
+![GitHub variables](docs/report_images/github_variables.png)
+
+Figure 52. The deployment settings in GitHub are plain variables, not secrets, because the login uses OIDC.
+
+Access control:
+
+- GitHub stores no cloud password or key. Azure only accepts the short-lived OIDC token for the main branch of our repository.
+- The GitHub identity can only manage the resources in this one resource group and write to the models container.
+- The Container App pulls images with a registry token that can only pull and expires after 30 days. Its password is stored as an encrypted secret of the app and never appears in GitHub.
+- Only HTTPS is exposed. There is no SSH or admin port.
+
+![Container App](docs/report_images/azure_containerapp.png)
+
+Figure 53. The running Container App with its public address, in the Express environment in UAE North.
+
+The documented endpoint is https://retail-sales-api.calmmeadow-31c29c28.uaenorth.azurecontainerapps.io. It answers with the same forecast as the local API, and it stays online for the evaluation only.
+
+![Prediction from the cloud](docs/report_images/azure_predict.png)
+
+Figure 54. /model-info and /predict called on the public endpoint from a laptop.
+
+![Logs](docs/report_images/azure_logs.png)
+
+Figure 55. Container logs in Log Analytics: gunicorn request lines and the API's own prediction log.
+
+![Blob storage](docs/report_images/azure_blob.png)
+
+Figure 56. The model, its metadata and its metrics archived in Blob Storage under the commit that was deployed.
+
+Cost stayed at $0 of the budget. The app scales to zero when nobody uses it, and the resource group is deleted after the demo.
 
 ## 15. Monitoring, Drift Detection and Retraining
 
 Operational monitoring: the API exposes Prometheus metrics at /metrics: request count by endpoint and status, latency histogram, predictions per model version, rejected inputs and the predicted sales distribution. Prometheus scrapes them every 5 seconds, and a Grafana dashboard with 12 panels shows them. Four alert rules are defined: API down, error rate above 20%, p95 latency above 0.5 seconds, and model not loaded. During testing we sent a burst of bad requests and the high error rate alert changed from pending to firing.
 
-[ADD SCREENSHOT (Person B): Grafana dashboard with traffic]
+![Metrics endpoint](docs/report_images/prom_metrics.png)
 
-[ADD SCREENSHOT (Person B): RetailApiHighErrorRate alert firing]
+Figure 57. The /metrics page: 50 predictions counted for model version 4.
+
+![Prometheus targets](docs/report_images/prom_targets.png)
+
+Figure 58. Prometheus scrapes the API successfully (target up).
+
+![Grafana dashboard](docs/report_images/grafana_dashboard.png)
+
+Figure 59. The Grafana dashboard, loaded from files in the repository, showing the API as up and the model as loaded.
+
+![Alert rules](docs/report_images/grafana_alert_rules.png)
+
+Figure 60. Grafana lists the four alert rules from Prometheus, all normal before the test.
+
+![Alert firing](docs/report_images/alert_firing.png)
+
+Figure 61. After a burst of bad requests, RetailApiHighErrorRate is firing.
+
+![Alert rule](docs/report_images/alert_rule_detail.png)
+
+Figure 62. The firing rule: more than 20% of requests failed for at least 30 seconds.
 
 Data drift and model performance: `src/monitoring/monitor.py` checks a new batch of sales data in three ways. It validates the batch with the same Pandera schema. It compares the distribution of sales and the three history features with Evidently. And it measures the production model's SMAPE on the batch, since the true sales are known.
 
@@ -360,11 +489,11 @@ Our first version compared the new quarter with the most recent test period (Oct
 
 ![Drift report](docs/report_images/drift_report.png)
 
-Figure 32. Evidently report for the drift scenario.
+Figure 63. Evidently report for the drift scenario.
 
 ![Drift summary](docs/report_images/drift_summary.png)
 
-Figure 33. The decision written by the monitor.
+Figure 64. The decision written by the monitor.
 
 Retraining is handled by a second Airflow DAG, retail_sales_retraining, which runs weekly:
 
@@ -374,50 +503,50 @@ When retraining is needed, the batch is added to the raw data and recorded with 
 
 ![Retraining with drift](docs/report_images/retrain_dag_drift.png)
 
-Figure 34. Drift detected: the batch is appended, the model retrained and compared.
+Figure 65. Drift detected: the batch is appended, the model retrained and compared.
 
 ![Retraining without drift](docs/report_images/retrain_dag_no_drift.png)
 
-Figure 35. No drift: the retraining branch is skipped.
+Figure 66. No drift: the retraining branch is skipped.
 
 In our run, version 7 was promoted first. A second batch then also triggered retraining, because the demand surge had ended and the 28-day features changed again. The new version 8 reached 12.28% SMAPE against 12.93% for version 7 and was promoted, with version 7 moving to previous.
 
 ![Promotion log](docs/report_images/promote_log.png)
 
-Figure 36. Candidate version 8 compared with production version 7 and promoted.
+Figure 67. Candidate version 8 compared with production version 7 and promoted.
 
 ![Aliases after promotion](docs/report_images/aliases_promoted.png)
 
-Figure 37. Registry aliases after the promotion.
+Figure 68. Registry aliases after the promotion.
 
 Rollback only moves the production alias. `python -m src.models.promote --rollback` moves production back to the previous version. `--rollback --to-version N` selects a specific approved version. Since versions 7 and 8 were trained on simulated data, we used this to set production back to version 6, which was trained on the real data.
 
 ![Rollback](docs/report_images/rollback.png)
 
-Figure 38. After a rollback, version 7 is production again.
+Figure 69. After a rollback, version 7 is production again.
 
 ![Rollback to version 6](docs/report_images/rollback_v6.png)
 
-Figure 39. Production set back to version 6, the model trained on real data.
+Figure 70. Production set back to version 6, the model trained on real data.
 
 How an alert is investigated: first check on the Grafana dashboard whether the problem is errors, latency or health. Rising 400 errors mean clients send unexpected data, so we look at the input validation and the drift report. 500 errors mean a bug, so we read the container logs. High latency points to resources, so we scale out. If drift or a drop in performance is confirmed, the retraining DAG is triggered. Its candidate still has to pass the quality gate and beat production before it is served.
 
 ## 16. Security, Privacy and Ethics
 
-- Secrets are never in the code or the repository. Locally they are in git-ignored .env files and DVC's config.local. In CI they are GitHub secrets. In Kubernetes they are a Secret. For AWS we use an OIDC role instead of access keys.
+- Secrets are never in the code or the repository. Locally they are in git-ignored .env files and DVC's config.local. In CI they are GitHub secrets. In Kubernetes they are a Secret. For Azure, GitHub Actions logs in with OIDC instead of stored keys, and the Container App pulls images with a pull-only token.
 - GitHub secret scanning, push protection and Dependabot are enabled on the public repository.
 - Containers run as non-root users, and the API binds only the ports it needs. Airflow and Postgres are only reachable from localhost.
-- All API input is validated, the request size is limited, and errors never expose stack traces.
+- All API input is validated, the request size is limited, and errors never expose stack traces. The web page is limited by a Content-Security-Policy to its own scripts and to calls to the API.
 - The dataset contains only aggregated sales numbers and numeric ids, with no customer or personal data. Feast usage telemetry is turned off.
 - Every model can be traced to its code, data and feature definitions, and old versions can be restored.
 
 ![Security settings](docs/report_images/security_settings.png)
 
-Figure 40. Dependency graph and Dependabot alerts enabled.
+Figure 71. Dependency graph and Dependabot alerts enabled.
 
 ![Push protection](docs/report_images/push_protection.png)
 
-Figure 41. Push protection blocks commits that contain known secret formats.
+Figure 72. Push protection blocks commits that contain known secret formats.
 
 Limitations and possible harm: the model only knows past sales and the calendar. It cannot react to promotions, price changes, holidays or local events, and the forecasts get less reliable further ahead because the history features are frozen at the last known day (we limit forecasts to 28 days for that reason). The data is also much more regular than real retail data. If a store followed the recommendations blindly during an unusual event, it could run out of stock or overstock, so the output should support a human decision rather than replace it. Since all stores are treated the same way, a store with unusual demand patterns could get systematically worse forecasts. The per-store error should be checked before relying on the model.
 
@@ -430,7 +559,7 @@ Limitations and possible harm: the model only knows past sales and the calendar.
 | Demand changes over time (data or concept drift) | Forecast quality slowly gets worse | Weekly Evidently drift check and SMAPE check on new labelled data; retraining DAG |
 | Leaked credentials (DagsHub token, cloud keys) | Someone could change our data, models or cloud resources | .env and config.local git-ignored, GitHub secrets, push protection, OIDC instead of keys, token rotation if leaked |
 | Vulnerable dependencies | The service could be attacked | pip-audit and Trivy in CI, Dependabot, slim image with only serving libraries, documented exceptions |
-| Unexpected AWS costs | Charges on a personal account | Budget alert, smallest free-tier resources, tagging, cleanup after the demo |
+| Unexpected cloud costs | The student credit is used up or charges appear | Budget alert at 80% and 100%, smallest resources, app scales to zero, one resource group deleted after the demo |
 | Training/serving skew | The API computes features differently from training | One shared feature function, Feast verification at materialise time, tests comparing both paths |
 
 ## 17. Problems We Ran Into
@@ -442,12 +571,13 @@ A few problems taught us more than the parts that worked first time:
 - A .gitignore rule ignored the whole data/raw folder, so DVC never saw train.csv.dvc and the dataset was never uploaded to DagsHub. Narrowing the rule to `/data/raw/*.csv` fixed it.
 - An experiment branch was merged into main by mistake. We undid it with `git revert`, which keeps the history.
 - Docker Desktop stores its disk on C: by default. The Airflow image filled the drive to zero bytes and corrupted Docker's data. We moved Docker's storage to another drive and rebuilt the images.
+- Our AWS account was suspended after its free plan ended, so we moved the deployment to Azure. Three things went wrong there: the student subscription only allows five regions, GitHub sent the OIDC token with a newer subject format that includes numeric account and repository IDs, and the Container Apps Express environment could not pull our private image with a managed identity. We fixed them by choosing an allowed region, trusting both subject formats, and using a pull-only registry token. We found each cause by reading the exact error message instead of guessing.
 
 ## 18. Individual Contributions
 
-Ammar Hassan (Person A): dataset selection, data ingestion and Pandera validation, feature engineering, training, tuning and evaluation with the quality gate, inventory optimizer, DVC pipeline and DagsHub setup, MLflow tracking and registry, the reproducibility demo, the Feast feature store and its connection to the API, the Airflow DAG and Docker setup, the Kubeflow pipeline on minikube and its trigger from Airflow, Evidently drift monitoring, the retraining DAG, model promotion and rollback, and the related tests and documentation.
+Ammar Hassan (Person A): dataset selection, data ingestion and Pandera validation, feature engineering, training, tuning and evaluation with the quality gate, inventory optimizer, DVC pipeline and DagsHub setup, MLflow tracking and registry, the reproducibility demo, the Feast feature store and its connection to the API, the Airflow DAG and Docker setup, the Kubeflow pipeline on minikube and its trigger from Airflow, Evidently drift monitoring, the retraining DAG, model promotion and rollback, the cloud deployment on Azure (setup scripts and the deploy workflow), the web page, and the related tests and documentation.
 
-Zohaib Shahid (Person B): Flask REST API with validation and error handling, Docker image and Docker Compose, GitHub Actions CI with security scanning and the required checks, Kubernetes deployment on minikube, Prometheus metrics, Grafana dashboard and alert rules, the BentoML serving path, the AWS deployment, the .gitignore fix for DVC and the idea for the .dvcignore fix, and the related tests and documentation.
+Zohaib Shahid (Person B): Flask REST API with validation and error handling, Docker image and Docker Compose, GitHub Actions CI with security scanning and the required checks, Kubernetes deployment on minikube, Prometheus metrics, Grafana dashboard and alert rules, the BentoML serving path, the deliberately failing pull request that shows CI blocking a merge, the .gitignore fix for DVC and the idea for the .dvcignore fix, and the related tests and documentation.
 
 Both of us reviewed each other's pull requests, resolved the merge conflicts together and can explain every part of the system.
 
@@ -460,4 +590,4 @@ The README describes every step. In short:
 3. Run `dvc repro` to execute the pipeline, and `python -m pytest` to run the tests.
 4. Start the API with `python -m src.api.app`, or the full stack with `docker compose up`.
 5. Start Airflow with `docker compose up -d` in pipelines/airflow, and Kubeflow on minikube as described in pipelines/kubeflow/README.md.
-6. When finished, stop the local services and delete all AWS resources as described in the README.
+6. For the cloud, run infra/azure/setup.sh in Azure Cloud Shell and add the printed values as GitHub variables; every merge to main is then deployed. When finished, run infra/azure/cleanup.sh and stop the local services.

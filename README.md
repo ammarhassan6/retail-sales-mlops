@@ -24,7 +24,7 @@ pipelines/kubeflow/      Kubeflow components, pipeline, submit script (see pipel
 docker/                  Dockerfile.api (serving) and Dockerfile.ml (Kubeflow steps)
 k8s/                     Kubernetes Deployment and Service for the API
 monitoring/              Prometheus config + alert rules, Grafana provisioning + dashboard
-tests/                   94 pytest tests (run on generated data, no secrets needed)
+tests/                   99 pytest tests (run on generated data, no secrets needed)
 dvc.yaml, dvc.lock       DVC pipeline definition and versions
 REPORT.md                technical report
 ```
